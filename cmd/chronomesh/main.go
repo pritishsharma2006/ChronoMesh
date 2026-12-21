@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
+	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
 )
 
 func main() {
@@ -32,20 +33,46 @@ func main() {
 }
 
 func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	startup, cancel := context.WithTimeout(ctx, cfg.DBStartupTimeout)
+	defer cancel()
+	pool, err := postgres.Open(startup, cfg.DatabaseURL, cfg.DBMaxConns)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err = postgres.Migrate(startup, pool); err != nil {
+		return err
+	}
+	cancel()
 	ln, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		return err
 	}
 	logger.Info("listening", "environment", cfg.AppEnv, "address", ln.Addr().String())
-	return serve(ctx, ln, cfg.ShutdownTimeout)
+	return serve(ctx, ln, cfg.ShutdownTimeout, pool.Ping)
 }
 
-func serve(ctx context.Context, ln net.Listener, timeout time.Duration) error {
+func readiness(ping func(context.Context) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		w.Header().Set("Content-Type", "application/json")
+		if ping(ctx) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			fmt.Fprintln(w, `{"status":"unavailable"}`)
+			return
+		}
+		fmt.Fprintln(w, `{"status":"ok"}`)
+	}
+}
+
+func serve(ctx context.Context, ln net.Listener, timeout time.Duration, ping func(context.Context) error) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintln(w, `{"status":"ok"}`)
 	})
+	mux.HandleFunc("GET /readyz", readiness(ping))
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,

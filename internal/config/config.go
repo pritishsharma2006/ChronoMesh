@@ -12,6 +12,8 @@ import (
 )
 
 type Config struct {
+	DBMaxConns        int32
+	DBStartupTimeout  time.Duration
 	AppEnv            string
 	HTTPAddr          string
 	LogLevel          slog.Level
@@ -65,6 +67,11 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	if !validURL(c.RedisURL, "redis", "rediss") {
 		return Config{}, fmt.Errorf("REDIS_URL must be a valid redis or rediss URL with a host and optional database number")
 	}
+	maxConns, err := strconv.ParseInt(get("DB_MAX_CONNS", "10"), 10, 32)
+	if err != nil || maxConns < 1 || maxConns > 1000 {
+		return Config{}, fmt.Errorf("DB_MAX_CONNS must be between 1 and 1000")
+	}
+	c.DBMaxConns = int32(maxConns)
 	c.WorkerConcurrency, err = strconv.Atoi(get("WORKER_CONCURRENCY", "4"))
 	if err != nil || c.WorkerConcurrency <= 0 {
 		return Config{}, fmt.Errorf("WORKER_CONCURRENCY must be a positive integer")
@@ -74,6 +81,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		key, fallback string
 		dest          *time.Duration
 	}{
+		{"DB_STARTUP_TIMEOUT", "15s", &c.DBStartupTimeout},
 		{"POLL_INTERVAL", "1s", &c.PollInterval},
 		{"LEASE_DURATION", "30s", &c.LeaseDuration},
 		{"HEARTBEAT_INTERVAL", "10s", &c.HeartbeatInterval},

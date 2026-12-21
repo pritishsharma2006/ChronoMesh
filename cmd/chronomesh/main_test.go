@@ -2,13 +2,28 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestReadinessUnavailable(t *testing.T) {
+	w := httptest.NewRecorder()
+	readiness(func(ctx context.Context) error {
+		if d, ok := ctx.Deadline(); !ok || time.Until(d) > 2*time.Second {
+			t.Fatal("missing ping deadline")
+		}
+		return errors.New("secret")
+	})(w, httptest.NewRequest("GET", "/readyz", nil))
+	if w.Code != 503 || w.Header().Get("Content-Type") != "application/json" || strings.TrimSpace(w.Body.String()) != `{"status":"unavailable"}` {
+		t.Fatal("unexpected outage response")
+	}
+}
 
 func TestServe(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -18,13 +33,13 @@ func TestServe(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, ln, 2*time.Second) }()
+	go func() { done <- serve(ctx, ln, 2*time.Second, func(context.Context) error { return nil }) }()
 	client := http.Client{Timeout: 3 * time.Second}
 	for _, tc := range []struct {
 		method, path string
 		status       int
 	}{
-		{"GET", "/healthz", 200}, {"POST", "/healthz", 405}, {"GET", "/unknown", 404},
+		{"GET", "/healthz", 200}, {"GET", "/readyz", 200}, {"POST", "/readyz", 405}, {"POST", "/healthz", 405}, {"GET", "/unknown", 404},
 	} {
 		req, err := http.NewRequest(tc.method, "http://"+ln.Addr().String()+tc.path, nil)
 		if err != nil {
