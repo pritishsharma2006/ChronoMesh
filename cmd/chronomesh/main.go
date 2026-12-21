@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pritishsharma2006/ChronoMesh/internal/api"
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
 	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
 )
@@ -49,7 +50,8 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	logger.Info("listening", "environment", cfg.AppEnv, "address", ln.Addr().String())
-	return serve(ctx, ln, cfg.ShutdownTimeout, pool.Ping)
+	routes := api.New(postgres.NewJobs(pool), cfg.JobTimeout, logger)
+	return serve(ctx, ln, cfg.ShutdownTimeout, pool.Ping, routes)
 }
 
 func readiness(ping func(context.Context) error) http.HandlerFunc {
@@ -66,13 +68,23 @@ func readiness(ping func(context.Context) error) http.HandlerFunc {
 	}
 }
 
-func serve(ctx context.Context, ln net.Listener, timeout time.Duration, ping func(context.Context) error) error {
+func serve(ctx context.Context, ln net.Listener, timeout time.Duration, ping func(context.Context) error, routes http.Handler) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintln(w, `{"status":"ok"}`)
 	})
 	mux.HandleFunc("GET /readyz", readiness(ping))
+	for _, path := range []string{"/healthz", "/readyz"} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Allow", "GET, HEAD")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			fmt.Fprintln(w, `{"error":{"code":"method_not_allowed","message":"method not allowed"}}`)
+		})
+	}
+	mux.Handle("/api", routes)
+	mux.Handle("/api/", routes)
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,

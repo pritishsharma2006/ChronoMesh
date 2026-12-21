@@ -33,7 +33,9 @@ func TestServe(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, ln, 2*time.Second, func(context.Context) error { return nil }) }()
+	go func() {
+		done <- serve(ctx, ln, 2*time.Second, func(context.Context) error { return nil }, http.NotFoundHandler())
+	}()
 	client := http.Client{Timeout: 3 * time.Second}
 	for _, tc := range []struct {
 		method, path string
@@ -53,6 +55,9 @@ func TestServe(t *testing.T) {
 		res.Body.Close()
 		if err != nil || res.StatusCode != tc.status {
 			t.Fatalf("%s %s: %d, %v", tc.method, tc.path, res.StatusCode, err)
+		}
+		if tc.status == 405 && (res.Header.Get("Allow") != "GET, HEAD" || res.Header.Get("Content-Type") != "application/json") {
+			t.Errorf("invalid method response for %s", tc.path)
 		}
 		if tc.status == 200 && (res.Header.Get("Content-Type") != "application/json" || strings.TrimSpace(string(body)) != `{"status":"ok"}`) {
 			t.Errorf("unexpected health response: %s", body)

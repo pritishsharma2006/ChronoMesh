@@ -2,10 +2,7 @@ package postgres
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
-	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -14,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pritishsharma2006/ChronoMesh/internal/job"
+	"github.com/pritishsharma2006/ChronoMesh/internal/testdb"
 )
 
 func must(t *testing.T, err error) {
@@ -23,48 +21,10 @@ func must(t *testing.T, err error) {
 	}
 }
 
-// Each run owns a fresh schema inside a dedicated test database.
-func isolated(t *testing.T, ctx context.Context) string {
-	raw := os.Getenv("TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("set TEST_DATABASE_URL for PostgreSQL tests")
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Path != "/chronomesh_test" || u.Hostname() == "" || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-		t.Fatal("expected dedicated chronomesh_test database")
-	}
-	for key := range u.Query() {
-		if key != "sslmode" {
-			t.Fatal("only sslmode is allowed in test URL")
-		}
-	}
-	admin, err := Open(ctx, raw, 1)
-	must(t, err)
-	t.Cleanup(admin.Close)
-	var db string
-	must(t, admin.QueryRow(ctx, "SELECT current_database()").Scan(&db))
-	if db != "chronomesh_test" {
-		t.Fatal("refusing non-test database")
-	}
-	schema := "cp02_" + strings.ToLower(rand.Text())
-	_, err = admin.Exec(ctx, "CREATE SCHEMA "+schema)
-	must(t, err)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_, err := admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
-		must(t, err)
-	})
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-	return u.String()
-}
-
 func TestPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	dsn := isolated(t, ctx)
+	dsn := testdb.Isolated(t, ctx)
 	pool, err := Open(ctx, dsn, 6)
 	must(t, err)
 	defer pool.Close()
@@ -97,7 +57,7 @@ func TestPostgres(t *testing.T) {
 	}
 	var count int
 	must(t, pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&count))
-	if count != 1 {
+	if count != 2 {
 		t.Fatal("unexpected migration count")
 	}
 	failed := fstest.MapFS{"migrations/9999_bad.sql": {Data: []byte("CREATE TABLE rollback_probe(id int); SELECT 1/0;")}}

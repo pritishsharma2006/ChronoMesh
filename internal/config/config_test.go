@@ -53,6 +53,7 @@ func TestValid(t *testing.T) {
 
 func TestInvalid(t *testing.T) {
 	cases := map[string][]string{
+		"JOB_TIMEOUT":  {"1ns", "1.5ms", "24h1ms"},
 		"DB_MAX_CONNS": {"", "0", "-1", "1001", "abc"}, "APP_ENV": {"", " "}, "HTTP_ADDR": {"localhost", ":0", ":65536", ":http", "bad host:80"},
 		"LOG_LEVEL":          {"", "trace", "INFO+1"},
 		"DATABASE_URL":       {"", "postgres:///db", "mysql://db", "postgres://u:secret%xx@db/db", "postgres://db:65536", "postgres://db?x=%xx", "postgres://db/#fragment"},

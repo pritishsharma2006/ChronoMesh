@@ -7,11 +7,16 @@ in their own HTTP handlers.
 
 ## Status
 
-CP-02 adds a PostgreSQL 17 connection pool, embedded migrations, job models,
-an internal job repository and a database readiness probe. PostgreSQL is the
-authoritative store. The process validates configuration, logs JSON and drains
-HTTP requests before closing the pool. Redis is optional and unused at this stage.
-Job APIs, scheduling, execution, retries and recovery are planned.
+CP-03 exposes a [versioned job management API](docs/api.md) for submission,
+lookup, filtering, cancellation and attempt history. PostgreSQL 17 owns durable
+state and submission idempotency. Startup validates configuration and runs
+embedded migrations. The process logs JSON and drains HTTP requests before
+closing the connection pool. Redis is unused.
+
+**Jobs are stored only.** Future jobs remain scheduled until a later checkpoint
+implements promotion. Workers, execution, recurring schedules, retries and
+recovery are planned. This API has no authentication or authorization. Keep
+the default loopback binding and provide access controls before sharing it.
 
 ## Run locally
 
@@ -34,7 +39,17 @@ curl.exe -i http://127.0.0.1:8080/readyz
 Both return HTTP 200 with `{"status":"ok"}` when healthy. Liveness only checks
 the process. Readiness pings PostgreSQL with a two-second deadline and returns
 HTTP 503 with `{"status":"unavailable"}` on failure. Neither checks Redis.
-Press Ctrl+C to shut down.
+Try a local submission from PowerShell.
+
+```powershell
+$jobs = 'http://127.0.0.1:8080/api/v1/jobs'
+$body = @{ name = 'demo'; target_url = 'https://example.org/task' } | ConvertTo-Json
+$job = Invoke-RestMethod -Method Post -Uri $jobs -ContentType 'application/json' -Body $body
+Invoke-RestMethod -Uri "$jobs/$($job.id)"
+```
+
+See the [API reference](docs/api.md) for idempotency, pagination, cancellation,
+responses and errors. Press Ctrl+C to shut down.
 
 ## Configuration
 
@@ -61,7 +76,8 @@ Set overrides before starting the process, for example `export LOG_LEVEL=debug`
 in Bash or `$env:LOG_LEVEL = "debug"` in PowerShell. Log levels are debug,
 info, warn and error. Use a positive integer for concurrency and positive Go
 durations for intervals and timeouts. Heartbeats must be more frequent than
-lease expiry. Redis and worker settings are validated only.
+lease expiry. `JOB_TIMEOUT` supplies the API default and must be a whole
+number of milliseconds from 1 ms through 24 hours.
 
 `DB_MAX_CONNS` limits each process to 1–1000 pooled connections.
 `DB_STARTUP_TIMEOUT` bounds startup ping and migrations together. The initial
@@ -119,10 +135,11 @@ PostgreSQL supplies UUIDs and timestamps by default. Times use TIMESTAMPTZ
 and UTC. Timeout and backoff durations use integer milliseconds from 1 through
 86,400,000. Maximum backoff must cover initial backoff.
 
-The internal repository creates pending or scheduled jobs, reads by ID and
-lists newest first with UUID as the tie-breaker and an optional status filter.
-Duplicate IDs, submission keys or occurrences return a conflict. Request
-equivalence checks are deferred to the submission API.
+Migration 0002 stores an immutable JSONB snapshot for keyed API submissions.
+Unique keys serialize competing inserts. Equivalent replays return the current
+job. A changed submission or an older key without an identity returns HTTP 409.
+The API lists job summaries newest first with UUID as the tie-breaker and an
+optional status filter. Concurrent inserts can shift offset pages.
 
 ### V1 safety limits
 
@@ -149,7 +166,9 @@ returns `ErrNotFound`.
 
 ### Intended lifecycle
 
-Only initial creation and reads are implemented. Planned transitions are
+Submission uses PostgreSQL time to choose pending or scheduled. Cancellation
+is implemented for pending, scheduled and retry_wait. The remaining transitions
+in this table are planned.
 
 | From | Possible next states |
 | --- | --- |
@@ -163,8 +182,7 @@ update is exposed.
 
 ## Planned V1 architecture
 
-- A REST API will accept immediate, delayed and recurring HTTP jobs with
-  submission idempotency. A scheduler will calculate run times in UTC.
+- A scheduler will promote due jobs and calculate recurring run times in UTC.
 - Independent worker pools
   will claim jobs transactionally with row locks. Redis will provide optional
   wake-ups. Polling PostgreSQL will cover missed notifications.
@@ -212,8 +230,10 @@ try {
     }
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL unavailable' }
     $env:TEST_DATABASE_URL = "postgres://chronomesh:localtest@127.0.0.1:$port/chronomesh_test?sslmode=disable"
-    go test -count=1 -v -run '^TestPostgres$' ./internal/postgres
+    go test -count=1 -v -run '^TestPostgres' ./internal/postgres ./internal/api
     if ($LASTEXITCODE -ne 0) { throw 'Integration tests failed' }
+    go test -count=10 -run '^TestPostgres(Concurrency|Idempotency)$' ./internal/api
+    if ($LASTEXITCODE -ne 0) { throw 'Concurrency tests failed' }
     go test -count=1 ./...
 } finally {
     Remove-Item Env:TEST_DATABASE_URL -ErrorAction SilentlyContinue

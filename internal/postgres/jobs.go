@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
+	"io"
+	"net"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,10 +17,12 @@ import (
 )
 
 var (
-	ErrNotFound = errors.New("job not found")
-	ErrConflict = errors.New("duplicate job ID, idempotency key or occurrence")
-	ErrInvalid  = errors.New("invalid job input")
-	ErrDatabase = errors.New("database operation failed")
+	ErrUnavailable = errors.New("database unavailable")
+	ErrIdempotency = errors.New("idempotency key conflict")
+	ErrNotFound    = errors.New("job not found")
+	ErrConflict    = errors.New("job conflict")
+	ErrInvalid     = errors.New("invalid job input")
+	ErrDatabase    = errors.New("database operation failed")
 )
 
 func classify(err error) error {
@@ -37,19 +39,20 @@ func classify(err error) error {
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
 		switch pg.Code {
+		case "08000", "08001", "08003", "08006", "53300", "57P01", "57P02", "57P03":
+			return ErrUnavailable
 		case "23505":
 			return ErrConflict
 		case "23503", "23514", "23502", "22P02", "22003", "22021", "22P05":
 			return ErrInvalid
 		}
 	}
+	var op *net.OpError
+	if errors.As(err, &op) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return ErrUnavailable
+	}
 	return ErrDatabase
 }
-
-const (
-	maxAttempts     = 100
-	maxPayloadBytes = 1 << 20
-)
 
 type Jobs struct{ pool *pgxpool.Pool }
 
@@ -66,10 +69,11 @@ type CreateJob struct {
 }
 
 var uuidPattern = regexp.MustCompile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
-var methodPattern = regexp.MustCompile("^[A-Z]+$")
+
+func ValidID(id string) bool { return uuidPattern.MatchString(id) }
 
 func (in CreateJob) valid() bool {
-	if in.MaxAttempts < 1 || in.MaxAttempts > maxAttempts || len(in.Payload) > maxPayloadBytes {
+	if in.Task.Validate() != nil || !json.Valid(in.Payload) {
 		return false
 	}
 	if in.ID != "" && !uuidPattern.MatchString(in.ID) {
@@ -89,26 +93,6 @@ func (in CreateJob) valid() bool {
 	}
 	if k := in.IdempotencyKey; k != nil && (strings.TrimSpace(*k) == "" || len(*k) > 256) {
 		return false
-	}
-	if strings.TrimSpace(in.Name) == "" || !methodPattern.MatchString(in.Method) || !json.Valid(in.Payload) {
-		return false
-	}
-	if in.InitialBackoffMS < 1 || in.MaxBackoffMS < in.InitialBackoffMS || in.MaxBackoffMS > 86400000 {
-		return false
-	}
-	return in.TimeoutMS >= 1 && in.TimeoutMS <= 86400000 && validTarget(in.TargetURL)
-}
-
-func validTarget(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, " #") || strings.HasSuffix(u.Host, ":") {
-		return false
-	}
-	if u.Port() != "" {
-		p, err := strconv.ParseUint(u.Port(), 10, 16)
-		if err != nil || p == 0 {
-			return false
-		}
 	}
 	return true
 }
@@ -152,12 +136,12 @@ type ListOptions struct {
 	Limit, Offset int
 }
 
-func validPage(limit, offset int) bool {
+func ValidPage(limit, offset int) bool {
 	return limit >= 1 && limit <= 100 && offset >= 0 && offset <= 1_000_000
 }
 
 func (r *Jobs) List(ctx context.Context, o ListOptions) ([]job.Job, error) {
-	if !validPage(o.Limit, o.Offset) || (o.Status != "" && !o.Status.Valid()) {
+	if !ValidPage(o.Limit, o.Offset) || (o.Status != "" && !o.Status.Valid()) {
 		return nil, ErrInvalid
 	}
 	sql := "SELECT " + columns + " FROM jobs"
@@ -192,7 +176,7 @@ type AttemptPage struct {
 
 // Attempts reads one extra row to report whether another page is available.
 func (r *Jobs) Attempts(ctx context.Context, id string, limit, offset int) (AttemptPage, error) {
-	if !uuidPattern.MatchString(id) || !validPage(limit, offset) {
+	if !uuidPattern.MatchString(id) || !ValidPage(limit, offset) {
 		return AttemptPage{}, ErrInvalid
 	}
 	rows, err := r.pool.Query(ctx, `SELECT id::text,job_id::text,attempt_number,worker_id,claim_token::text,status,
