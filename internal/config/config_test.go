@@ -1,0 +1,76 @@
+package config
+
+import (
+	"log/slog"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+type env map[string]string
+
+func (e env) lookup(k string) (string, bool) { v, ok := e[k]; return v, ok }
+
+func TestValid(t *testing.T) {
+	defaults := Config{
+		AppEnv: "development", HTTPAddr: "127.0.0.1:8080", LogLevel: slog.LevelInfo,
+		DatabaseURL: "postgres://chronomesh:chronomesh_dev@127.0.0.1:5433/chronomesh?sslmode=disable",
+		RedisURL:    "redis://127.0.0.1:6380/0", WorkerConcurrency: 4,
+		PollInterval: time.Second, LeaseDuration: 30 * time.Second, HeartbeatInterval: 10 * time.Second,
+		JobTimeout: 5 * time.Minute, ShutdownTimeout: 10 * time.Second,
+	}
+	custom := Config{
+		AppEnv: "test", HTTPAddr: "[::1]:65535", LogLevel: slog.LevelDebug,
+		DatabaseURL: "postgresql://user:p%40ss@[::1]/db", RedisURL: "rediss://cache/2",
+		WorkerConcurrency: 1, PollInterval: time.Millisecond, LeaseDuration: 2, HeartbeatInterval: 1,
+		JobTimeout: 90 * time.Second, ShutdownTimeout: time.Minute,
+	}
+	for _, tc := range []struct {
+		name   string
+		values env
+		want   Config
+	}{
+		{"defaults", nil, defaults},
+		{"overrides", env{"APP_ENV": "test", "HTTP_ADDR": "[::1]:65535", "LOG_LEVEL": "DEBUG",
+			"DATABASE_URL": custom.DatabaseURL, "REDIS_URL": custom.RedisURL, "WORKER_CONCURRENCY": "1",
+			"POLL_INTERVAL": "1ms", "LEASE_DURATION": "2ns", "HEARTBEAT_INTERVAL": "1ns", "JOB_TIMEOUT": "1m30s", "SHUTDOWN_TIMEOUT": "60s"}, custom},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := load(tc.values.lookup)
+			if err != nil || got != tc.want {
+				t.Fatalf("unexpected configuration or error: %v", err)
+			}
+		})
+	}
+	for name, level := range map[string]slog.Level{"Warn": slog.LevelWarn, "error": slog.LevelError, "info": slog.LevelInfo} {
+		got, err := load(env{"LOG_LEVEL": name}.lookup)
+		if err != nil || got.LogLevel != level {
+			t.Errorf("level %s: got %v, %v", name, got.LogLevel, err)
+		}
+	}
+}
+
+func TestInvalid(t *testing.T) {
+	cases := map[string][]string{
+		"APP_ENV": {"", " "}, "HTTP_ADDR": {"localhost", ":0", ":65536", ":http", "bad host:80"},
+		"LOG_LEVEL":          {"", "trace", "INFO+1"},
+		"DATABASE_URL":       {"", "postgres:///db", "mysql://db", "postgres://u:secret%xx@db/db", "postgres://db:65536", "postgres://db?x=%xx", "postgres://db/#fragment"},
+		"REDIS_URL":          {"http://cache", "redis://:6379", "redis://cache:", "redis://cache:0", "redis://cache/-1", "redis://u:secret@cache:bad", "redis://cache/1/2"},
+		"WORKER_CONCURRENCY": {"", "-1", "0", "1.2", "9999999999999999999999"},
+		"HEARTBEAT_INTERVAL": {"30s", "31s"},
+	}
+	for _, k := range []string{"POLL_INTERVAL", "LEASE_DURATION", "HEARTBEAT_INTERVAL", "JOB_TIMEOUT", "SHUTDOWN_TIMEOUT"} {
+		cases[k] = append(cases[k], "", "0s", "-1s", "10", "999999999999h")
+	}
+	for key, values := range cases {
+		for i, value := range values {
+			t.Run(key+"/"+strconv.Itoa(i), func(t *testing.T) {
+				_, err := load(env{key: value}.lookup)
+				if err == nil || !strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "secret") {
+					t.Fatal("missing, misleading or unsafe error")
+				}
+			})
+		}
+	}
+}

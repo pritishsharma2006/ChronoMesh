@@ -1,0 +1,116 @@
+package config
+
+import (
+	"fmt"
+	"log/slog"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	AppEnv            string
+	HTTPAddr          string
+	LogLevel          slog.Level
+	DatabaseURL       string
+	RedisURL          string
+	WorkerConcurrency int
+	PollInterval      time.Duration
+	LeaseDuration     time.Duration
+	HeartbeatInterval time.Duration
+	JobTimeout        time.Duration
+	ShutdownTimeout   time.Duration
+}
+
+func Load() (Config, error) { return load(os.LookupEnv) }
+
+func load(lookup func(string) (string, bool)) (Config, error) {
+	get := func(key, fallback string) string {
+		if v, ok := lookup(key); ok {
+			return v
+		}
+		return fallback
+	}
+	c := Config{
+		AppEnv:      get("APP_ENV", "development"),
+		HTTPAddr:    get("HTTP_ADDR", "127.0.0.1:8080"),
+		DatabaseURL: get("DATABASE_URL", "postgres://chronomesh:chronomesh_dev@127.0.0.1:5433/chronomesh?sslmode=disable"),
+		RedisURL:    get("REDIS_URL", "redis://127.0.0.1:6380/0"),
+	}
+	if strings.TrimSpace(c.AppEnv) == "" {
+		return Config{}, fmt.Errorf("APP_ENV must not be blank")
+	}
+	host, port, err := net.SplitHostPort(c.HTTPAddr)
+	if err != nil || !validPort(port) || strings.ContainsAny(host, " /?#@\\\t\r\n") || (strings.Contains(host, ":") && net.ParseIP(host) == nil) {
+		return Config{}, fmt.Errorf("HTTP_ADDR must be a host:port address with port 1-65535")
+	}
+	switch strings.ToLower(get("LOG_LEVEL", "info")) {
+	case "debug":
+		c.LogLevel = slog.LevelDebug
+	case "info":
+		c.LogLevel = slog.LevelInfo
+	case "warn":
+		c.LogLevel = slog.LevelWarn
+	case "error":
+		c.LogLevel = slog.LevelError
+	default:
+		return Config{}, fmt.Errorf("LOG_LEVEL must be debug, info, warn or error")
+	}
+	if !validURL(c.DatabaseURL, "postgres", "postgresql") {
+		return Config{}, fmt.Errorf("DATABASE_URL must be a valid postgres or postgresql URL with a host")
+	}
+	if !validURL(c.RedisURL, "redis", "rediss") {
+		return Config{}, fmt.Errorf("REDIS_URL must be a valid redis or rediss URL with a host and optional database number")
+	}
+	c.WorkerConcurrency, err = strconv.Atoi(get("WORKER_CONCURRENCY", "4"))
+	if err != nil || c.WorkerConcurrency <= 0 {
+		return Config{}, fmt.Errorf("WORKER_CONCURRENCY must be a positive integer")
+	}
+
+	for _, field := range []struct {
+		key, fallback string
+		dest          *time.Duration
+	}{
+		{"POLL_INTERVAL", "1s", &c.PollInterval},
+		{"LEASE_DURATION", "30s", &c.LeaseDuration},
+		{"HEARTBEAT_INTERVAL", "10s", &c.HeartbeatInterval},
+		{"JOB_TIMEOUT", "5m", &c.JobTimeout},
+		{"SHUTDOWN_TIMEOUT", "10s", &c.ShutdownTimeout},
+	} {
+		d, err := time.ParseDuration(get(field.key, field.fallback))
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("%s must be a positive Go duration", field.key)
+		}
+		*field.dest = d
+	}
+	if c.HeartbeatInterval >= c.LeaseDuration {
+		return Config{}, fmt.Errorf("HEARTBEAT_INTERVAL must be shorter than LEASE_DURATION")
+	}
+	return c, nil
+}
+
+func validPort(s string) bool {
+	p, err := strconv.ParseUint(s, 10, 16)
+	return err == nil && p > 0
+}
+
+func validURL(raw, scheme, alt string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != scheme && u.Scheme != alt) || u.Hostname() == "" || strings.ContainsAny(raw, " #") || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if u.Port() != "" && !validPort(u.Port()) {
+		return false
+	}
+	if _, err = url.ParseQuery(u.RawQuery); err != nil {
+		return false
+	}
+	if scheme == "redis" && u.Path != "" && u.Path != "/" {
+		_, err = strconv.ParseUint(strings.TrimPrefix(u.Path, "/"), 10, 31)
+		return err == nil
+	}
+	return true
+}
