@@ -12,19 +12,22 @@ import (
 )
 
 type Config struct {
-	DBMaxConns        int32
-	DBStartupTimeout  time.Duration
-	AppEnv            string
-	HTTPAddr          string
-	LogLevel          slog.Level
-	DatabaseURL       string
-	RedisURL          string
-	WorkerConcurrency int
-	PollInterval      time.Duration
-	LeaseDuration     time.Duration
-	HeartbeatInterval time.Duration
-	JobTimeout        time.Duration
-	ShutdownTimeout   time.Duration
+	SchedulerPollInterval     time.Duration
+	SchedulerBatchSize        int
+	SchedulerOperationTimeout time.Duration
+	DBMaxConns                int32
+	DBStartupTimeout          time.Duration
+	AppEnv                    string
+	HTTPAddr                  string
+	LogLevel                  slog.Level
+	DatabaseURL               string
+	RedisURL                  string
+	WorkerConcurrency         int
+	PollInterval              time.Duration
+	LeaseDuration             time.Duration
+	HeartbeatInterval         time.Duration
+	JobTimeout                time.Duration
+	ShutdownTimeout           time.Duration
 }
 
 func Load() (Config, error) { return load(os.LookupEnv) }
@@ -72,6 +75,10 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("DB_MAX_CONNS must be between 1 and 1000")
 	}
 	c.DBMaxConns = int32(maxConns)
+	c.SchedulerBatchSize, err = strconv.Atoi(get("SCHEDULER_BATCH_SIZE", "100"))
+	if err != nil || c.SchedulerBatchSize < 1 || c.SchedulerBatchSize > 1000 {
+		return Config{}, fmt.Errorf("SCHEDULER_BATCH_SIZE must be between 1 and 1000")
+	}
 	c.WorkerConcurrency, err = strconv.Atoi(get("WORKER_CONCURRENCY", "4"))
 	if err != nil || c.WorkerConcurrency <= 0 {
 		return Config{}, fmt.Errorf("WORKER_CONCURRENCY must be a positive integer")
@@ -82,6 +89,8 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		dest          *time.Duration
 	}{
 		{"DB_STARTUP_TIMEOUT", "15s", &c.DBStartupTimeout},
+		{"SCHEDULER_POLL_INTERVAL", "1s", &c.SchedulerPollInterval},
+		{"SCHEDULER_OPERATION_TIMEOUT", "10s", &c.SchedulerOperationTimeout},
 		{"POLL_INTERVAL", "1s", &c.PollInterval},
 		{"LEASE_DURATION", "30s", &c.LeaseDuration},
 		{"HEARTBEAT_INTERVAL", "10s", &c.HeartbeatInterval},
@@ -93,6 +102,12 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			return Config{}, fmt.Errorf("%s must be a positive Go duration", field.key)
 		}
 		*field.dest = d
+	}
+	if c.SchedulerPollInterval < 10*time.Millisecond || c.SchedulerPollInterval > time.Hour {
+		return Config{}, fmt.Errorf("SCHEDULER_POLL_INTERVAL must be between 10ms and 1h")
+	}
+	if c.SchedulerOperationTimeout < 10*time.Millisecond || c.SchedulerOperationTimeout > 5*time.Minute {
+		return Config{}, fmt.Errorf("SCHEDULER_OPERATION_TIMEOUT must be between 10ms and 5m")
 	}
 	if c.JobTimeout%time.Millisecond != 0 || c.JobTimeout > 24*time.Hour {
 		return Config{}, fmt.Errorf("JOB_TIMEOUT must be a whole number of milliseconds from 1ms through 24h")

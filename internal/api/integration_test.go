@@ -36,7 +36,7 @@ func environment(t *testing.T) (*pgxpool.Pool, []http.Handler) {
 				t.Fatal(err)
 			}
 		}
-		handlers = append(handlers, New(postgres.NewJobs(p), 5*time.Minute, slog.New(slog.DiscardHandler)))
+		handlers = append(handlers, New(postgres.NewJobs(p), postgres.NewSchedules(p), 5*time.Minute, slog.New(slog.DiscardHandler)))
 	}
 	return pool, handlers
 }

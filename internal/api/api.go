@@ -22,10 +22,18 @@ type Store interface {
 	Attempts(context.Context, string, int, int) (postgres.AttemptPage, error)
 }
 
+type ScheduleStore interface {
+	Create(context.Context, job.Task, string) (job.RecurringSchedule, error)
+	Get(context.Context, string) (job.RecurringSchedule, error)
+	List(context.Context, postgres.ScheduleOptions) ([]postgres.ScheduleSummary, bool, error)
+	Disable(context.Context, string) (job.RecurringSchedule, error)
+}
+
 type handler struct {
-	store   Store
-	timeout time.Duration
-	logger  *slog.Logger
+	schedules ScheduleStore
+	store     Store
+	timeout   time.Duration
+	logger    *slog.Logger
 }
 
 type problem struct {
@@ -59,8 +67,8 @@ func failure(err error) *problem {
 
 type endpoint func(http.ResponseWriter, *http.Request) (int, any)
 
-func New(store Store, timeout time.Duration, logger *slog.Logger) http.Handler {
-	h := handler{store, timeout, logger}
+func New(store Store, scheduleStore ScheduleStore, timeout time.Duration, logger *slog.Logger) http.Handler {
+	h := handler{store: store, schedules: scheduleStore, timeout: timeout, logger: logger}
 	mux := http.NewServeMux()
 	const jobs = "/api/v1/jobs"
 	mux.HandleFunc("POST "+jobs, h.wrap(h.submit))
@@ -68,7 +76,13 @@ func New(store Store, timeout time.Duration, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("GET "+jobs+"/{id}", h.wrap(h.get))
 	mux.HandleFunc("POST "+jobs+"/{id}/cancel", h.wrap(h.cancel))
 	mux.HandleFunc("GET "+jobs+"/{id}/attempts", h.wrap(h.attempts))
+	const schedules = "/api/v1/schedules"
+	mux.HandleFunc("POST "+schedules, h.wrap(h.createSchedule))
+	mux.HandleFunc("GET "+schedules, h.wrap(h.listSchedules))
+	mux.HandleFunc("GET "+schedules+"/{id}", h.wrap(h.getSchedule))
+	mux.HandleFunc("POST "+schedules+"/{id}/disable", h.wrap(h.disableSchedule))
 	for path, allow := range map[string]string{
+		schedules: "GET, HEAD, POST", schedules + "/{id}": "GET, HEAD", schedules + "/{id}/disable": "POST",
 		jobs: "GET, HEAD, POST", jobs + "/{id}": "GET, HEAD",
 		jobs + "/{id}/cancel": "POST", jobs + "/{id}/attempts": "GET, HEAD",
 	} {

@@ -50,7 +50,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	logger.Info("listening", "environment", cfg.AppEnv, "address", ln.Addr().String())
-	routes := api.New(postgres.NewJobs(pool), cfg.JobTimeout, logger)
+	routes := api.New(postgres.NewJobs(pool), postgres.NewSchedules(pool), cfg.JobTimeout, logger)
 	return serve(ctx, ln, cfg.ShutdownTimeout, pool.Ping, routes)
 }
 

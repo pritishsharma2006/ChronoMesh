@@ -55,7 +55,7 @@ func (s *stub) Cancel(_ context.Context, id string) (job.Job, error) {
 
 func TestManagementRoutes(t *testing.T) {
 	s := new(stub)
-	h := New(s, time.Minute, slog.New(slog.DiscardHandler))
+	h := New(s, nil, time.Minute, slog.New(slog.DiscardHandler))
 	list := read[jobList](t, request(h, "GET", base+"?status=retry_wait&limit=10&offset=2", ""), 200)
 	if list.Limit != 10 || list.Offset != 2 || !list.HasMore || len(list.Jobs) != 1 || list.Jobs[0].Status != job.RetryWait {
 		t.Fatal("filter or metadata")
@@ -104,7 +104,7 @@ func expect(t *testing.T, w *httptest.ResponseRecorder, status int, code string)
 func TestSubmission(t *testing.T) {
 	s := new(stub)
 	var logs bytes.Buffer
-	h := New(s, 12*time.Second, slog.New(slog.NewJSONHandler(&logs, nil)))
+	h := New(s, nil, 12*time.Second, slog.New(slog.NewJSONHandler(&logs, nil)))
 	w := request(h, "POST", base, `{"name":"demo","target_url":"https://example.org/?token=secret","payload":{"secret":9007199254740993}}`, "secret-key")
 	expect(t, w, 201, "")
 	if w.Header().Get("Location") != base+"/"+uuid || !strings.Contains(w.Body.String(), "9007199254740993") {
@@ -132,7 +132,7 @@ func TestSubmission(t *testing.T) {
 }
 
 func TestValidation(t *testing.T) {
-	checkInvalid(t, New(nil, time.Minute, slog.New(slog.DiscardHandler)))
+	checkInvalid(t, New(nil, nil, time.Minute, slog.New(slog.DiscardHandler)))
 }
 
 func checkInvalid(t *testing.T, h http.Handler) {
@@ -189,7 +189,7 @@ func checkInvalid(t *testing.T, h http.Handler) {
 
 func TestRoutesAndErrors(t *testing.T) {
 	s := new(stub)
-	h := New(s, time.Minute, slog.New(slog.DiscardHandler))
+	h := New(s, nil, time.Minute, slog.New(slog.DiscardHandler))
 	for path, allow := range map[string]string{base: "GET, HEAD, POST", base + "/" + uuid: "GET, HEAD", base + "/" + uuid + "/cancel": "POST", base + "/" + uuid + "/attempts": "GET, HEAD"} {
 		w := request(h, "PUT", path, "")
 		expect(t, w, 405, "method_not_allowed")

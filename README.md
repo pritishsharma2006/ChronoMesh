@@ -7,16 +7,16 @@ in their own HTTP handlers.
 
 ## Status
 
-CP-03 exposes a [versioned job management API](docs/api.md) for submission,
-lookup, filtering, cancellation and attempt history. PostgreSQL 17 owns durable
-state and submission idempotency. Startup validates configuration and runs
-embedded migrations. The process logs JSON and drains HTTP requests before
-closing the connection pool. Redis is unused.
+CP-04 adds a standalone scheduler and [recurring schedule management](docs/api.md#recurring-schedules).
+The API accepts immediate and delayed jobs and provides lookup, filtering,
+cancellation and attempt history. The scheduler promotes due jobs and creates
+pending jobs from UTC cron schedules. PostgreSQL 17 owns all durable state.
+Both executables validate configuration, apply migrations and log JSON.
+Neither requires a running Redis instance.
 
-**Jobs are stored only.** Future jobs remain scheduled until a later checkpoint
-implements promotion. Workers, execution, recurring schedules, retries and
-recovery are planned. This API has no authentication or authorization. Keep
-the default loopback binding and provide access controls before sharing it.
+**Pending jobs are not executed yet.** Workers, outbound requests, retries
+and recovery are planned. The API has no authentication or authorization.
+Keep the default loopback binding and provide access controls before sharing it.
 
 ## Run locally
 
@@ -29,7 +29,15 @@ docker compose up -d --wait
 go run ./cmd/chronomesh
 ```
 
-In another PowerShell terminal, check the two probes.
+Start the scheduler in a separate PowerShell terminal from the same directory
+with the same database settings. Multiple instances can run concurrently.
+The API and scheduler can start in either order.
+
+```powershell
+go run ./cmd/scheduler
+```
+
+In another PowerShell terminal, check the two API probes.
 
 ```powershell
 curl.exe -i http://127.0.0.1:8080/healthz
@@ -49,7 +57,9 @@ Invoke-RestMethod -Uri "$jobs/$($job.id)"
 ```
 
 See the [API reference](docs/api.md) for idempotency, pagination, cancellation,
-responses and errors. Press Ctrl+C to shut down.
+responses and errors. Press Ctrl+C in each process terminal to shut down.
+The API drains HTTP requests. The scheduler cancels pending database work and
+closes the pool within the configured shutdown window.
 
 ## Configuration
 
@@ -66,6 +76,9 @@ DATABASE_URL=postgres://chronomesh:chronomesh_dev@127.0.0.1:5433/chronomesh?sslm
 REDIS_URL=redis://127.0.0.1:6380/0
 WORKER_CONCURRENCY=4
 POLL_INTERVAL=1s
+SCHEDULER_POLL_INTERVAL=1s
+SCHEDULER_BATCH_SIZE=100
+SCHEDULER_OPERATION_TIMEOUT=10s
 LEASE_DURATION=30s
 HEARTBEAT_INTERVAL=10s
 JOB_TIMEOUT=5m
@@ -83,6 +96,53 @@ number of milliseconds from 1 ms through 24 hours.
 `DB_STARTUP_TIMEOUT` bounds startup ping and migrations together. The initial
 ping and connection attempts each have a five-second cap. Startup fails before
 listening if PostgreSQL or migrations fail.
+
+## Scheduling
+
+| Setting | Default | Accepted values |
+| --- | --- | --- |
+| `SCHEDULER_POLL_INTERVAL` | 1s | 10ms through 1h between passes |
+| `SCHEDULER_BATCH_SIZE` | 100 | 1–1000 delayed jobs and independently up to that many schedules per pass |
+| `SCHEDULER_OPERATION_TIMEOUT` | 10s | 10ms through 5m for each phase, including its whole batch |
+
+The scheduler runs once on startup and waits between completed passes.
+It uses its own poll interval. `POLL_INTERVAL` remains reserved for workers.
+Idle passes log at debug level. Active passes report promotion, creation and
+verified occurrence counts. Database startup or migration failure stops startup.
+Once running, operation failures trigger automatic retries with increasing
+delays up to 30 seconds or the configured poll interval if longer. Restarting
+continues from PostgreSQL without any in-memory schedule recovery.
+
+- **Immediate jobs** start pending with database-generated eligibility time.
+  The scheduler leaves them alone.
+- **Delayed jobs** remain scheduled until PostgreSQL time reaches
+  `scheduled_at`. A bounded update uses row locks with `SKIP LOCKED`, ordered
+  by due time and UUID. It preserves the original time and leaves cancelled
+  jobs, retries and other states untouched.
+- **Recurring jobs** follow [five-field UTC cron](docs/api.md#recurring-schedules).
+  Each pass selects enabled, due schedules by next run time and UUID. Each
+  occurrence has its own transaction. The scheduler locks the schedule again,
+  checks the original due time and enabled flag, copies the task to a pending
+  job and advances the schedule. The job and advancement commit together.
+
+**Catch-up policy.** Each scheduler processes at most one occurrence of a
+given schedule per pass. The next time is calculated from the persisted
+occurrence time, including after an outage. Additional missed occurrences
+remain due for later passes. Long outages can create a backlog. Skipping and
+coalescing missed runs are deferred.
+
+Concurrent processes skip busy rows. A unique schedule ID and occurrence time
+pair prevents duplicate persisted occurrences. An existing occurrence must
+match the original task before advancement, regardless of its current state.
+A permanently invalid stored task, uncomputable cron expression or mismatched
+occurrence disables that schedule and preserves its due time for inspection.
+The pass logs the count and first affected ID. A failed database write rolls
+back that occurrence. Already committed occurrences remain intact.
+
+Disabling a schedule is permanent in V1. The same row lock serializes disabling
+and job creation. No new job can materialize after disable commits. Previous
+jobs remain independent. Uniqueness here covers persisted occurrences only.
+External handlers must eventually tolerate duplicate execution.
 
 ## Local infrastructure
 
@@ -166,9 +226,9 @@ returns `ErrNotFound`.
 
 ### Intended lifecycle
 
-Submission uses PostgreSQL time to choose pending or scheduled. Cancellation
-is implemented for pending, scheduled and retry_wait. The remaining transitions
-in this table are planned.
+Submission uses PostgreSQL time to choose pending or scheduled. The scheduler
+promotes due scheduled jobs to pending. Cancellation is available for pending,
+scheduled and retry_wait. Other transitions in this table are planned.
 
 | From | Possible next states |
 | --- | --- |
@@ -182,17 +242,16 @@ update is exposed.
 
 ## Planned V1 architecture
 
-- A scheduler will promote due jobs and calculate recurring run times in UTC.
-- Independent worker pools
-  will claim jobs transactionally with row locks. Redis will provide optional
+- Independent worker pools will claim jobs transactionally with row locks.
+  Redis will provide optional
   wake-ups. Polling PostgreSQL will cover missed notifications.
 - Workers will renew leases via heartbeats. A recovery service will reclaim
   abandoned jobs. Claim tokens will prevent stale workers from updating state.
 - Execution will target at-least-once delivery within retry limits. HTTP
   handlers must tolerate duplicates even with idempotent submission. Plans
   include bounded execution, backoff with jitter, dead letters and replay.
-- The current stack uses Go's net/http, log/slog and pgx/v5. Planned integrations
-  include go-redis/v9, robfig/cron/v3 and Prometheus.
+- The current stack uses Go's net/http, log/slog, pgx/v5 and robfig/cron/v3.
+  Planned integrations include go-redis/v9 and Prometheus.
 
 ## Development checks
 
@@ -230,10 +289,12 @@ try {
     }
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL unavailable' }
     $env:TEST_DATABASE_URL = "postgres://chronomesh:localtest@127.0.0.1:$port/chronomesh_test?sslmode=disable"
-    go test -count=1 -v -run '^TestPostgres' ./internal/postgres ./internal/api
+    go test -count=1 -v -run '^TestPostgres' ./internal/postgres ./internal/api ./cmd/scheduler
     if ($LASTEXITCODE -ne 0) { throw 'Integration tests failed' }
     go test -count=10 -run '^TestPostgres(Concurrency|Idempotency)$' ./internal/api
     if ($LASTEXITCODE -ne 0) { throw 'Concurrency tests failed' }
+    go test -count=10 -run '^TestPostgresScheduling(Concurrency|Locks)$' ./internal/postgres
+    if ($LASTEXITCODE -ne 0) { throw 'Scheduler concurrency tests failed' }
     go test -count=1 ./...
 } finally {
     Remove-Item Env:TEST_DATABASE_URL -ErrorAction SilentlyContinue

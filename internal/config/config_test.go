@@ -13,14 +13,18 @@ type env map[string]string
 func (e env) lookup(k string) (string, bool) { v, ok := e[k]; return v, ok }
 
 func TestValid(t *testing.T) {
-	defaults := Config{DBMaxConns: 10, DBStartupTimeout: 15 * time.Second,
+	defaults := Config{
+		SchedulerBatchSize: 100, SchedulerPollInterval: time.Second, SchedulerOperationTimeout: 10 * time.Second,
+		DBMaxConns: 10, DBStartupTimeout: 15 * time.Second,
 		AppEnv: "development", HTTPAddr: "127.0.0.1:8080", LogLevel: slog.LevelInfo,
 		DatabaseURL: "postgres://chronomesh:chronomesh_dev@127.0.0.1:5433/chronomesh?sslmode=disable",
 		RedisURL:    "redis://127.0.0.1:6380/0", WorkerConcurrency: 4,
 		PollInterval: time.Second, LeaseDuration: 30 * time.Second, HeartbeatInterval: 10 * time.Second,
 		JobTimeout: 5 * time.Minute, ShutdownTimeout: 10 * time.Second,
 	}
-	custom := Config{DBMaxConns: 1, DBStartupTimeout: time.Minute,
+	custom := Config{
+		SchedulerBatchSize: 1000, SchedulerPollInterval: 10 * time.Millisecond, SchedulerOperationTimeout: 5 * time.Minute,
+		DBMaxConns: 1, DBStartupTimeout: time.Minute,
 		AppEnv: "test", HTTPAddr: "[::1]:65535", LogLevel: slog.LevelDebug,
 		DatabaseURL: "postgresql://user:p%40ss@[::1]/db", RedisURL: "rediss://cache/2",
 		WorkerConcurrency: 1, PollInterval: time.Millisecond, LeaseDuration: 2, HeartbeatInterval: 1,
@@ -32,7 +36,7 @@ func TestValid(t *testing.T) {
 		want   Config
 	}{
 		{"defaults", nil, defaults},
-		{"overrides", env{"DB_MAX_CONNS": "1", "DB_STARTUP_TIMEOUT": "1m", "APP_ENV": "test", "HTTP_ADDR": "[::1]:65535", "LOG_LEVEL": "DEBUG",
+		{"overrides", env{"SCHEDULER_BATCH_SIZE": "1000", "SCHEDULER_POLL_INTERVAL": "10ms", "SCHEDULER_OPERATION_TIMEOUT": "5m", "DB_MAX_CONNS": "1", "DB_STARTUP_TIMEOUT": "1m", "APP_ENV": "test", "HTTP_ADDR": "[::1]:65535", "LOG_LEVEL": "DEBUG",
 			"DATABASE_URL": custom.DatabaseURL, "REDIS_URL": custom.RedisURL, "WORKER_CONCURRENCY": "1",
 			"POLL_INTERVAL": "1ms", "LEASE_DURATION": "2ns", "HEARTBEAT_INTERVAL": "1ns", "JOB_TIMEOUT": "1m30s", "SHUTDOWN_TIMEOUT": "60s"}, custom},
 	} {
@@ -53,15 +57,18 @@ func TestValid(t *testing.T) {
 
 func TestInvalid(t *testing.T) {
 	cases := map[string][]string{
-		"JOB_TIMEOUT":  {"1ns", "1.5ms", "24h1ms"},
-		"DB_MAX_CONNS": {"", "0", "-1", "1001", "abc"}, "APP_ENV": {"", " "}, "HTTP_ADDR": {"localhost", ":0", ":65536", ":http", "bad host:80"},
+		"SCHEDULER_BATCH_SIZE":        {"", "0", "-1", "1001", "x"},
+		"SCHEDULER_POLL_INTERVAL":     {"1ms", "1h1s"},
+		"SCHEDULER_OPERATION_TIMEOUT": {"9ms", "5m1s"},
+		"JOB_TIMEOUT":                 {"1ns", "1.5ms", "24h1ms"},
+		"DB_MAX_CONNS":                {"", "0", "-1", "1001", "abc"}, "APP_ENV": {"", " "}, "HTTP_ADDR": {"localhost", ":0", ":65536", ":http", "bad host:80"},
 		"LOG_LEVEL":          {"", "trace", "INFO+1"},
 		"DATABASE_URL":       {"", "postgres:///db", "mysql://db", "postgres://u:secret%xx@db/db", "postgres://db:65536", "postgres://db?x=%xx", "postgres://db/#fragment"},
 		"REDIS_URL":          {"http://cache", "redis://:6379", "redis://cache:", "redis://cache:0", "redis://cache/-1", "redis://u:secret@cache:bad", "redis://cache/1/2"},
 		"WORKER_CONCURRENCY": {"", "-1", "0", "1.2", "9999999999999999999999"},
 		"HEARTBEAT_INTERVAL": {"30s", "31s"},
 	}
-	for _, k := range []string{"DB_STARTUP_TIMEOUT", "POLL_INTERVAL", "LEASE_DURATION", "HEARTBEAT_INTERVAL", "JOB_TIMEOUT", "SHUTDOWN_TIMEOUT"} {
+	for _, k := range []string{"SCHEDULER_POLL_INTERVAL", "SCHEDULER_OPERATION_TIMEOUT", "DB_STARTUP_TIMEOUT", "POLL_INTERVAL", "LEASE_DURATION", "HEARTBEAT_INTERVAL", "JOB_TIMEOUT", "SHUTDOWN_TIMEOUT"} {
 		cases[k] = append(cases[k], "", "0s", "-1s", "10", "999999999999h")
 	}
 	for key, values := range cases {

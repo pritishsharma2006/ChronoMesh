@@ -1,12 +1,13 @@
-# ChronoMesh job API
+# ChronoMesh job and schedule API
 
-CP-03 stores jobs and supports cancellation. It does not send requests to
-targets, promote scheduled jobs or execute retries. See [local setup](../README.md#run-locally)
-to start PostgreSQL and the server.
+CP-04 stores and manages jobs and recurring schedules. A separate scheduler
+promotes delayed jobs and creates pending jobs for due occurrences.
+**Pending jobs do not execute yet.** See [local setup](../README.md#run-locally)
+to start PostgreSQL, the API and `go run ./cmd/scheduler` in separate terminals.
 
 **Trusted deployments only.** The default listener is `127.0.0.1:8080`. There
 is no authentication, authorization or tenant isolation. Anyone with access
-can read job details, including target URLs and payloads, and cancel jobs.
+can read job details and payloads, cancel jobs and create or disable schedules.
 Do not expose the API to the public internet without access controls. Avoid
 putting secrets into URLs and payloads. URL syntax checks provide no SSRF
 protection. DNS and network policy, redirects and outbound limits are deferred
@@ -21,6 +22,10 @@ to execution time.
 | `GET /api/v1/jobs/{id}` | 200 and a job |
 | `POST /api/v1/jobs/{id}/cancel` | 200 and the cancelled job |
 | `GET /api/v1/jobs/{id}/attempts` | 200 and a page of attempts |
+| `POST /api/v1/schedules` | 201 with the schedule and Location header |
+| `GET /api/v1/schedules` | 200 with a page of schedule summaries |
+| `GET /api/v1/schedules/{id}` | 200 with the stored schedule |
+| `POST /api/v1/schedules/{id}/disable` | 200 with the disabled schedule |
 | `GET /healthz` | 200 while the HTTP process is live |
 | `GET /readyz` | 200 if PostgreSQL responds within two seconds, otherwise 503 |
 
@@ -90,7 +95,9 @@ A request can meet the body limit and still fail either payload check.
 
 PostgreSQL compares the requested timestamp with its clock during insertion.
 Future jobs start as `scheduled`. Omitted, past and due times start as `pending`.
-A scheduled job stays scheduled in CP-03 even after its due time.
+The scheduler promotes due jobs on its next available pass. Without a scheduler,
+they remain scheduled until an instance starts. The original eligibility time
+survives promotion.
 
 Example request
 
@@ -182,7 +189,89 @@ Send an empty POST to the cancellation route. A conditional update changes
 completion times. Repeated cancellation returns the original completion time.
 Running, succeeded and dead-letter jobs return 409. History is preserved.
 
-## Job API errors
+## Recurring schedules
+
+Send the same task fields and limits as for jobs, with required
+`cron_expression` and no `scheduled_at`. Supply only task fields and the
+expression. The server owns the UUID, enabled flag, run times and timestamps.
+Schedule creation rejects any `Idempotency-Key` header with 400. Two successful
+POSTs create two independent definitions, even with identical bodies.
+
+Use five fields in UTC, in the order minute, hour, day of month, month and day
+of week. Expressions are limited to 256 bytes. robfig/cron v3 supports lists,
+ranges, steps, English month and weekday abbreviations and Sunday as 0.
+Seconds, timezone directives, descriptors such as `@every`, and expressions
+with no computable next occurrence are rejected. The first occurrence is
+strictly after the database creation timestamp.
+
+| Expression | UTC run time |
+| --- | --- |
+| `*/5 * * * *` | Every five minutes |
+| `0 * * * *` | Every hour on the hour |
+| `0 0 * * *` | Daily at midnight |
+| `0 9 * * 1-5` | Monday through Friday at 09:00 |
+
+Create, inspect and disable a schedule in PowerShell.
+
+```powershell
+$schedules = 'http://127.0.0.1:8080/api/v1/schedules'
+$body = @{
+    name = 'daily-report'
+    cron_expression = '0 0 * * *'
+    target_url = 'https://example.org/tasks/report'
+    payload = @{ report_type = 'daily' }
+} | ConvertTo-Json -Depth 5
+$s = Invoke-RestMethod -Method Post -Uri $schedules -ContentType 'application/json' -Body $body
+$uri = "$schedules/$($s.id)"
+Invoke-RestMethod -Uri $uri
+Invoke-RestMethod -Uri "$($schedules)?enabled=true&limit=20&offset=0"
+Invoke-RestMethod -Method Post -Uri "$uri/disable"
+```
+
+Example creation response with HTTP 201 and
+`Location: /api/v1/schedules/87f314fe-8014-47e5-a965-c20d8f6242f4`
+
+```json
+{
+  "id": "87f314fe-8014-47e5-a965-c20d8f6242f4",
+  "name": "daily-report",
+  "cron_expression": "0 0 * * *",
+  "enabled": true,
+  "priority": 0,
+  "next_run_at": "2026-12-23T00:00:00Z",
+  "last_run_at": null,
+  "created_at": "2026-12-22T05:59:10Z",
+  "updated_at": "2026-12-22T05:59:10Z",
+  "target_url": "https://example.org/tasks/report",
+  "method": "POST",
+  "payload": {"report_type": "daily"},
+  "max_attempts": 3,
+  "initial_backoff_ms": 1000,
+  "max_backoff_ms": 60000,
+  "timeout_ms": 300000
+}
+```
+
+List responses contain `schedules`, `limit`, `offset` and `has_more`.
+Each summary includes the first nine fields above, through `updated_at`.
+Ordering is newest first with descending UUID as the tie-breaker. The same
+pagination bounds and offset caveats apply as for jobs. Use `enabled=true`
+or `enabled=false` to filter. Omitting it lists both.
+
+Each due occurrence creates one pending job carrying the task settings.
+Job detail includes `schedule_id` and immutable `occurrence_at` for these jobs.
+`last_run_at` tracks the last materialized occurrence, even while the job is
+pending. It does not indicate task execution. The next time advances from
+the previous occurrence. After downtime each scheduler catches up one
+occurrence per selected schedule per pass. See [scheduler behavior](../README.md#scheduling).
+
+Send an empty POST to disable. Repetition preserves the disabled state and
+update timestamp. An occurrence already holding the lock can commit first.
+After disable commits no further occurrences are generated. Existing jobs
+remain cancellable through their job endpoint. To change a definition, disable
+it and create a new schedule. There is no delete or re-enable operation.
+
+## API errors
 
 ```json
 {"error":{"code":"invalid_request","message":"max_attempts must be between 1 and 100"}}
@@ -190,8 +279,8 @@ Running, succeeded and dead-letter jobs return 409. History is preserved.
 
 | Status | Code | Meaning |
 | --- | --- | --- |
-| 400 | `invalid_request` | Invalid input, UUID, pagination or task payload |
-| 404 | `not_found` | Missing job or unknown API route |
+| 400 | `invalid_request` | Invalid input, cron, UUID, pagination or task payload |
+| 404 | `not_found` | Missing job, missing schedule or unknown API route |
 | 405 | `method_not_allowed` | See the Allow header |
 | 409 | `conflict` | State prevents cancellation |
 | 409 | `idempotency_conflict` | Changed or unverifiable keyed submission |

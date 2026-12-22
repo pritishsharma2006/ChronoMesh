@@ -9,6 +9,7 @@ import (
 )
 
 type submitRequest struct {
+	CronExpression   string          `json:"cron_expression"`
 	Name             string          `json:"name"`
 	TargetURL        string          `json:"target_url"`
 	Method           string          `json:"method"`
@@ -35,6 +36,8 @@ type summary struct {
 }
 
 type jobResponse struct {
+	ScheduleID   *string    `json:"schedule_id,omitempty"`
+	OccurrenceAt *time.Time `json:"occurrence_at,omitempty"`
 	summary
 	TargetURL        string          `json:"target_url"`
 	Method           string          `json:"method"`
@@ -87,7 +90,7 @@ func brief(j postgres.Summary) summary {
 }
 
 func detail(j job.Job) jobResponse {
-	return jobResponse{
+	return jobResponse{ScheduleID: j.ScheduleID, OccurrenceAt: utc(j.OccurrenceAt),
 		summary: brief(postgres.Summary{ID: j.ID, Name: j.Name, Status: j.Status, Priority: j.Priority,
 			AttemptCount: j.AttemptCount, MaxAttempts: j.MaxAttempts, ScheduledAt: j.ScheduledAt, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt, CompletedAt: j.CompletedAt}),
 		TargetURL: j.TargetURL, Method: j.Method, Payload: j.Payload, InitialBackoffMS: j.InitialBackoffMS,

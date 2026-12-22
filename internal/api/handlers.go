@@ -56,11 +56,11 @@ func (h handler) cancel(_ http.ResponseWriter, r *http.Request) (int, any) {
 }
 
 func (h handler) list(_ http.ResponseWriter, r *http.Request) (int, any) {
-	o, p := pageOptions(r, true)
+	o, p := pageOptions(r, "status")
 	if p != nil {
 		return reject(p)
 	}
-	jobs, more, err := h.store.Summaries(r.Context(), o)
+	jobs, more, err := h.store.Summaries(r.Context(), o.ListOptions)
 	if err != nil {
 		return reject(failure(err))
 	}
@@ -76,7 +76,7 @@ func (h handler) attempts(_ http.ResponseWriter, r *http.Request) (int, any) {
 	if !postgres.ValidID(id) {
 		return reject(invalid("expected a job UUID"))
 	}
-	o, p := pageOptions(r, false)
+	o, p := pageOptions(r, "")
 	if p != nil {
 		return reject(p)
 	}
