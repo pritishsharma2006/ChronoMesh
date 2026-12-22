@@ -1,7 +1,11 @@
 # ChronoMesh job and schedule API
 
-CP-04 stores and manages jobs and recurring schedules. A separate scheduler
+The API manages jobs and recurring schedules. A separate scheduler
 promotes delayed jobs and creates pending jobs for due occurrences.
+[CP-05 claiming](../README.md#atomic-job-claiming) is internal. There is no
+claim endpoint. A committed claim appears as a running job and running
+attempt. Cancellation then returns HTTP 409. Claim tokens and submission
+identities stay private.
 **Pending jobs do not execute yet.** See [local setup](../README.md#run-locally)
 to start PostgreSQL, the API and `go run ./cmd/scheduler` in separate terminals.
 

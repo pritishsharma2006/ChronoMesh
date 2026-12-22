@@ -27,7 +27,7 @@ func TestValid(t *testing.T) {
 		DBMaxConns: 1, DBStartupTimeout: time.Minute,
 		AppEnv: "test", HTTPAddr: "[::1]:65535", LogLevel: slog.LevelDebug,
 		DatabaseURL: "postgresql://user:p%40ss@[::1]/db", RedisURL: "rediss://cache/2",
-		WorkerConcurrency: 1, PollInterval: time.Millisecond, LeaseDuration: 2, HeartbeatInterval: 1,
+		WorkerConcurrency: 1, PollInterval: time.Millisecond, LeaseDuration: 2 * time.Millisecond, HeartbeatInterval: time.Millisecond,
 		JobTimeout: 90 * time.Second, ShutdownTimeout: time.Minute,
 	}
 	for _, tc := range []struct {
@@ -38,7 +38,7 @@ func TestValid(t *testing.T) {
 		{"defaults", nil, defaults},
 		{"overrides", env{"SCHEDULER_BATCH_SIZE": "1000", "SCHEDULER_POLL_INTERVAL": "10ms", "SCHEDULER_OPERATION_TIMEOUT": "5m", "DB_MAX_CONNS": "1", "DB_STARTUP_TIMEOUT": "1m", "APP_ENV": "test", "HTTP_ADDR": "[::1]:65535", "LOG_LEVEL": "DEBUG",
 			"DATABASE_URL": custom.DatabaseURL, "REDIS_URL": custom.RedisURL, "WORKER_CONCURRENCY": "1",
-			"POLL_INTERVAL": "1ms", "LEASE_DURATION": "2ns", "HEARTBEAT_INTERVAL": "1ns", "JOB_TIMEOUT": "1m30s", "SHUTDOWN_TIMEOUT": "60s"}, custom},
+			"POLL_INTERVAL": "1ms", "LEASE_DURATION": "2ms", "HEARTBEAT_INTERVAL": "1ms", "JOB_TIMEOUT": "1m30s", "SHUTDOWN_TIMEOUT": "60s"}, custom},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := load(tc.values.lookup)
@@ -60,6 +60,7 @@ func TestInvalid(t *testing.T) {
 		"SCHEDULER_BATCH_SIZE":        {"", "0", "-1", "1001", "x"},
 		"SCHEDULER_POLL_INTERVAL":     {"1ms", "1h1s"},
 		"SCHEDULER_OPERATION_TIMEOUT": {"9ms", "5m1s"},
+		"LEASE_DURATION":              {"2ns", "10s1ns", "24h1ms"},
 		"JOB_TIMEOUT":                 {"1ns", "1.5ms", "24h1ms"},
 		"DB_MAX_CONNS":                {"", "0", "-1", "1001", "abc"}, "APP_ENV": {"", " "}, "HTTP_ADDR": {"localhost", ":0", ":65536", ":http", "bad host:80"},
 		"LOG_LEVEL":          {"", "trace", "INFO+1"},

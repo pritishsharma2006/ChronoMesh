@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/pritishsharma2006/ChronoMesh/internal/job"
 )
 
 type Config struct {
@@ -111,6 +113,9 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if c.JobTimeout%time.Millisecond != 0 || c.JobTimeout > 24*time.Hour {
 		return Config{}, fmt.Errorf("JOB_TIMEOUT must be a whole number of milliseconds from 1ms through 24h")
+	}
+	if !job.ValidLeaseDuration(c.LeaseDuration) {
+		return Config{}, fmt.Errorf("LEASE_DURATION must be a whole number of milliseconds from 1ms through 24h")
 	}
 	if c.HeartbeatInterval >= c.LeaseDuration {
 		return Config{}, fmt.Errorf("HEARTBEAT_INTERVAL must be shorter than LEASE_DURATION")

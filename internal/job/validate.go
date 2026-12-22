@@ -6,9 +6,15 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
+
+// ValidLeaseDuration keeps configuration and the database interval in sync.
+func ValidLeaseDuration(d time.Duration) bool {
+	return d >= time.Millisecond && d <= 24*time.Hour && d%time.Millisecond == 0
+}
 
 // Validate checks task limits before the repository parses the raw JSON payload.
 func (t Task) Validate() error {

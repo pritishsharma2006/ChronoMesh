@@ -7,7 +7,8 @@ in their own HTTP handlers.
 
 ## Status
 
-CP-04 adds a standalone scheduler and [recurring schedule management](docs/api.md#recurring-schedules).
+CP-05 adds [atomic job claiming](#atomic-job-claiming) for independent workers.
+The standalone scheduler supports [recurring schedules](docs/api.md#recurring-schedules).
 The API accepts immediate and delayed jobs and provides lookup, filtering,
 cancellation and attempt history. The scheduler promotes due jobs and creates
 pending jobs from UTC cron schedules. PostgreSQL 17 owns all durable state.
@@ -89,8 +90,9 @@ Set overrides before starting the process, for example `export LOG_LEVEL=debug`
 in Bash or `$env:LOG_LEVEL = "debug"` in PowerShell. Log levels are debug,
 info, warn and error. Use a positive integer for concurrency and positive Go
 durations for intervals and timeouts. Heartbeats must be more frequent than
-lease expiry. `JOB_TIMEOUT` supplies the API default and must be a whole
-number of milliseconds from 1 ms through 24 hours.
+lease expiry. `LEASE_DURATION` (default 30s) and the API default
+`JOB_TIMEOUT` must each be a whole number of milliseconds from 1 ms through
+24 hours.
 
 `DB_MAX_CONNS` limits each process to 1–1000 pooled connections.
 `DB_STARTUP_TIMEOUT` bounds startup ping and migrations together. The initial
@@ -143,6 +145,72 @@ Disabling a schedule is permanent in V1. The same row lock serializes disabling
 and job creation. No new job can materialize after disable commits. Previous
 jobs remain independent. Uniqueness here covers persisted occurrences only.
 External handlers must eventually tolerate duplicate execution.
+
+## Atomic job claiming
+
+Only trusted internal worker code can call
+[`Jobs.Claim(ctx, workerID, limit, leaseDuration)`](internal/postgres/claiming.go).
+Neither executable calls it yet. An empty poll returns an empty slice and no error.
+Worker IDs are 1–128 UTF-8 bytes without control characters or surrounding
+whitespace. Invalid requests return `ErrInvalid` before database access.
+Use `Config.LeaseDuration` and request only as many jobs as there are free
+execution slots. A batch of 100 is the hard maximum and can carry up to
+100 MiB of JSON alone. The operation has a ten-second deadline, shortened
+by any earlier caller deadline.
+
+Two independent readers could otherwise choose the same pending job before
+either updates it. PostgreSQL locks each candidate until the transaction ends.
+`SKIP LOCKED` lets another worker move past busy rows. Immediate jobs, promoted
+delayed jobs and materialized occurrences all use the same queue.
+
+```sql
+SELECT id FROM jobs
+WHERE status = 'pending' AND scheduled_at <= statement_timestamp()
+  AND attempt_count < max_attempts
+  AND worker_id IS NULL AND claim_token IS NULL AND lease_expires_at IS NULL
+ORDER BY priority DESC, scheduled_at, created_at, id
+LIMIT $1 FOR UPDATE SKIP LOCKED
+```
+
+Higher priorities win, then earlier eligibility, earlier creation and finally
+UUID. This order applies only to visible, unlocked, eligible jobs. Concurrent
+workers have no global FIFO or priority guarantee. Sustained high-priority
+traffic can starve lower priorities. All running jobs remain ineligible,
+including those with expired leases.
+
+### Ownership and failure handling
+
+1. After locking the IDs, a second statement samples `clock_timestamp()` once.
+   A set-based update changes pending jobs to running, increments each attempt
+   count once, sets the worker ID and generates a fresh `gen_random_uuid()` per
+   job. The sample supplies `updated_at` and the lease starts at that instant.
+   PostgreSQL adds the requested whole milliseconds to calculate expiration.
+2. The update's `RETURNING` rows feed an insert of running attempts with the
+   same job, count, worker, token and start time. The unique job and attempt
+   number pair prevents duplicates. Completion and result fields remain empty.
+   The statement joins the matching records and restores queue order.
+3. A missing match, insert conflict or other statement failure aborts the whole
+   batch. Only a successful commit releases the results to the caller. Each
+   result carries the task and retry settings, job and attempt IDs, attempt
+   number, worker, private token and persisted timestamps including expiration.
+
+If cancellation holds the row lock, claiming skips the row. A committed
+cancellation makes it ineligible. If claiming wins, cancellation rechecks
+the status after waiting and returns HTTP 409. The scheduler promotes only
+scheduled jobs. Revisiting a recurring occurrence preserves its ownership.
+
+Worker IDs identify processes for diagnostics. Future writes must match both
+job ID and claim token and check current lease validity. UUIDs are private
+ownership credentials with no monotonic fencing order. Commit and delivery
+can consume lease time. **CP-06 must check the lease before starting work
+and never start with an expired lease.** Renewal and recovery are deferred.
+
+A connection loss during commit can leave the outcome unknown. The caller
+receives an error and no claims. The repository never automatically retries.
+A committed but unacknowledged claim can remain running until lease recovery
+exists. Exclusive current database ownership and unique persisted attempts
+do not guarantee exactly-once HTTP effects. A stale worker could still send
+a request. Future at-least-once execution requires idempotent handlers.
 
 ## Local infrastructure
 
@@ -201,6 +269,14 @@ job. A changed submission or an older key without an identity returns HTTP 409.
 The API lists job summaries newest first with UUID as the tie-breaker and an
 optional status filter. Concurrent inserts can shift offset pages.
 
+Migration 0003 replaces the non-unique `jobs_pending` partial index in one
+transaction. It retains the pending predicate and priority and eligibility
+prefix, inserting `created_at` before UUID for the full claim order. No
+repository query requires the old UUID tie order. Keeping both would add
+write costs on every queue entry and exit. The API and scheduler use separate
+indexes. Building the replacement can block writes on a large existing table,
+so allow for this during startup. All constraints stay in place.
+
 ### V1 safety limits
 
 - Jobs and recurring schedules allow **1–100 total attempts**, including the
@@ -228,7 +304,8 @@ returns `ErrNotFound`.
 
 Submission uses PostgreSQL time to choose pending or scheduled. The scheduler
 promotes due scheduled jobs to pending. Cancellation is available for pending,
-scheduled and retry_wait. Other transitions in this table are planned.
+scheduled and retry_wait. Internal claiming changes pending to running.
+Other transitions in this table are planned.
 
 | From | Possible next states |
 | --- | --- |
@@ -242,8 +319,7 @@ update is exposed.
 
 ## Planned V1 architecture
 
-- Independent worker pools will claim jobs transactionally with row locks.
-  Redis will provide optional
+- Future workers will use the claiming repository. Redis will provide optional
   wake-ups. Polling PostgreSQL will cover missed notifications.
 - Workers will renew leases via heartbeats. A recovery service will reclaim
   abandoned jobs. Claim tokens will prevent stale workers from updating state.
@@ -295,6 +371,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Concurrency tests failed' }
     go test -count=10 -run '^TestPostgresScheduling(Concurrency|Locks)$' ./internal/postgres
     if ($LASTEXITCODE -ne 0) { throw 'Scheduler concurrency tests failed' }
+    go test -count=10 -run '^TestPostgresClaim(Concurrency|Cancellation)$' ./internal/postgres
+    if ($LASTEXITCODE -ne 0) { throw 'Claim concurrency tests failed' }
     go test -count=1 ./...
 } finally {
     Remove-Item Env:TEST_DATABASE_URL -ErrorAction SilentlyContinue
