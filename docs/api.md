@@ -2,20 +2,21 @@
 
 The API manages jobs and recurring schedules. A separate scheduler
 promotes delayed jobs and creates pending jobs for due occurrences.
-[CP-05 claiming](../README.md#atomic-job-claiming) is internal. There is no
-claim endpoint. A committed claim appears as a running job and running
-attempt. Cancellation then returns HTTP 409. Claim tokens and submission
-identities stay private.
-**Pending jobs do not execute yet.** See [local setup](../README.md#run-locally)
-to start PostgreSQL, the API and `go run ./cmd/scheduler` in separate terminals.
+The [worker process](../README.md#worker-execution) claims and executes
+pending tasks. Claiming and completion are internal. A committed claim
+appears as a running job and running attempt. Cancellation then returns
+HTTP 409. Claim tokens and submission identities stay private.
+See [local setup](../README.md#run-locally) for separate API, scheduler
+and worker terminals and a controlled execution example.
 
 **Trusted deployments only.** The default listener is `127.0.0.1:8080`. There
 is no authentication, authorization or tenant isolation. Anyone with access
 can read job details and payloads, cancel jobs and create or disable schedules.
-Do not expose the API to the public internet without access controls. Avoid
-putting secrets into URLs and payloads. URL syntax checks provide no SSRF
-protection. DNS and network policy, redirects and outbound limits are deferred
-to execution time.
+Do not expose this service publicly without authentication, authorization
+and network isolation. Any submitter can trigger HTTP requests and read
+excerpts. Avoid secrets in URLs, payloads and responses. Submission checks
+syntax only. Workers apply [destination policy](../README.md#http-and-network-policy)
+at dial time. Only operators can set `WORKER_ALLOWLIST`.
 
 ## Routes
 
@@ -40,7 +41,8 @@ a five-second deadline from handler entry. Neither probe requires Redis.
 
 ## PowerShell walkthrough
 
-Run in a second terminal. Reuse the same key and body for a retry.
+For this cancellation walkthrough, leave workers stopped until you have
+cancelled the example job. Reuse the same key and body for a submission retry.
 
 ```powershell
 $jobs = 'http://127.0.0.1:8080/api/v1/jobs'
@@ -161,6 +163,43 @@ A different request or a legacy key without a stored identity returns HTTP 409.
 The original row is preserved. Retrying with the same key is useful if a
 connection drops before the client receives the response. This guarantee
 covers submission only.
+
+## Execution results
+
+Workers send the persisted JSONB payload as JSON with
+`Content-Type: application/json` on POST, PUT, PATCH, DELETE and OPTIONS. GET and HEAD omit
+the body. Formatting may differ from the submitted bytes. Requests use
+`User-Agent: ChronoMesh/1`, `X-ChronoMesh-Job-ID` and `X-ChronoMesh-Attempt`.
+The job ID is stable across attempts. Handlers can use it as a deduplication
+key. No ownership secrets, custom headers or stored credentials are sent.
+
+| Outcome | Job | Attempt |
+| --- | --- | --- |
+| HTTP 200–299 with a successful bounded read | succeeded | succeeded |
+| Redirect, other HTTP status, policy rejection, transport error, read failure, timeout or interruption | dead_letter | failed |
+
+Workers neither follow redirects nor retry requests. In CP-06 a failure is
+terminal even when `max_attempts` has capacity. CP-10 will add retry-aware
+transitions. The default five-minute job timeout is capped by lease time,
+typically under 28 seconds with the default 30-second lease. The worker
+reserves time for completion. Renewal and recovery remain deferred.
+
+Inspect `GET /api/v1/jobs/{id}/attempts` for `http_status` (null before a
+valid response), `response_excerpt` and `error_details`. The worker reads
+at most 8192 bytes and closes the body. Invalid UTF-8 bytes and NUL bytes
+become `?`, including incomplete UTF-8 at the boundary. Binary data is
+treated the same way. Empty excerpts are null. Reaching the limit is normal
+truncation. An error reading up to that limit fails the attempt even for
+HTTP 200 and can leave a partial excerpt. Later stream errors are unobserved.
+Errors use fixed categories such as `http_status`, `timeout`, `response_read`
+and `network_policy` within 4096 bytes. The job's `last_error` records the
+category on failure and clears on success.
+
+The terminal job and attempt commit together only if the running ownership
+and lease are still valid. An interrupted request may already have affected
+the receiver. Lost ownership or uncertain persistence may leave a running
+job until future recovery. Stable headers and database checks cannot ensure
+exactly-once external effects.
 
 ## Lists and cancellation
 

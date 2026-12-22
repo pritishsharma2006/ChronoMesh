@@ -2,6 +2,8 @@ package config
 
 import (
 	"log/slog"
+	"net/netip"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -27,6 +29,7 @@ func TestValid(t *testing.T) {
 		DBMaxConns: 1, DBStartupTimeout: time.Minute,
 		AppEnv: "test", HTTPAddr: "[::1]:65535", LogLevel: slog.LevelDebug,
 		DatabaseURL: "postgresql://user:p%40ss@[::1]/db", RedisURL: "rediss://cache/2",
+		WorkerID: "worker-1", WorkerAllowlist: []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:8000"), netip.MustParseAddrPort("[::1]:8080")},
 		WorkerConcurrency: 1, PollInterval: time.Millisecond, LeaseDuration: 2 * time.Millisecond, HeartbeatInterval: time.Millisecond,
 		JobTimeout: 90 * time.Second, ShutdownTimeout: time.Minute,
 	}
@@ -37,12 +40,12 @@ func TestValid(t *testing.T) {
 	}{
 		{"defaults", nil, defaults},
 		{"overrides", env{"SCHEDULER_BATCH_SIZE": "1000", "SCHEDULER_POLL_INTERVAL": "10ms", "SCHEDULER_OPERATION_TIMEOUT": "5m", "DB_MAX_CONNS": "1", "DB_STARTUP_TIMEOUT": "1m", "APP_ENV": "test", "HTTP_ADDR": "[::1]:65535", "LOG_LEVEL": "DEBUG",
-			"DATABASE_URL": custom.DatabaseURL, "REDIS_URL": custom.RedisURL, "WORKER_CONCURRENCY": "1",
+			"DATABASE_URL": custom.DatabaseURL, "REDIS_URL": custom.RedisURL, "WORKER_CONCURRENCY": "1", "WORKER_ID": "worker-1", "WORKER_ALLOWLIST": "127.0.0.1:8000, [::1]:8080",
 			"POLL_INTERVAL": "1ms", "LEASE_DURATION": "2ms", "HEARTBEAT_INTERVAL": "1ms", "JOB_TIMEOUT": "1m30s", "SHUTDOWN_TIMEOUT": "60s"}, custom},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := load(tc.values.lookup)
-			if err != nil || got != tc.want {
+			if err != nil || !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("unexpected configuration or error: %v", err)
 			}
 		})
@@ -66,7 +69,10 @@ func TestInvalid(t *testing.T) {
 		"LOG_LEVEL":          {"", "trace", "INFO+1"},
 		"DATABASE_URL":       {"", "postgres:///db", "mysql://db", "postgres://u:secret%xx@db/db", "postgres://db:65536", "postgres://db?x=%xx", "postgres://db/#fragment"},
 		"REDIS_URL":          {"http://cache", "redis://:6379", "redis://cache:", "redis://cache:0", "redis://cache/-1", "redis://u:secret@cache:bad", "redis://cache/1/2"},
-		"WORKER_CONCURRENCY": {"", "-1", "0", "1.2", "9999999999999999999999"},
+		"WORKER_ID":          {"", " space", "a\nb", strings.Repeat("x", 129)},
+		"WORKER_ALLOWLIST":   {"", "localhost:80", "[::1]:0", "*", "127.0.0.0/8", "127.0.0.1", "[fe80::1%en0]:80", strings.Repeat("127.0.0.1:80,", 64) + "127.0.0.1:80"},
+		"POLL_INTERVAL":      {"1ns", "2h"},
+		"WORKER_CONCURRENCY": {"101", "", "-1", "0", "1.2", "9999999999999999999999"},
 		"HEARTBEAT_INTERVAL": {"30s", "31s"},
 	}
 	for _, k := range []string{"SCHEDULER_POLL_INTERVAL", "SCHEDULER_OPERATION_TIMEOUT", "DB_STARTUP_TIMEOUT", "POLL_INTERVAL", "LEASE_DURATION", "HEARTBEAT_INTERVAL", "JOB_TIMEOUT", "SHUTDOWN_TIMEOUT"} {

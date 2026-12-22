@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -24,6 +25,8 @@ type Config struct {
 	LogLevel                  slog.Level
 	DatabaseURL               string
 	RedisURL                  string
+	WorkerID                  string
+	WorkerAllowlist           []netip.AddrPort
 	WorkerConcurrency         int
 	PollInterval              time.Duration
 	LeaseDuration             time.Duration
@@ -82,8 +85,23 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("SCHEDULER_BATCH_SIZE must be between 1 and 1000")
 	}
 	c.WorkerConcurrency, err = strconv.Atoi(get("WORKER_CONCURRENCY", "4"))
-	if err != nil || c.WorkerConcurrency <= 0 {
-		return Config{}, fmt.Errorf("WORKER_CONCURRENCY must be a positive integer")
+	if err != nil || c.WorkerConcurrency < 1 || c.WorkerConcurrency > 100 {
+		return Config{}, fmt.Errorf("WORKER_CONCURRENCY must be between 1 and 100")
+	}
+	if id, ok := lookup("WORKER_ID"); ok {
+		if !job.ValidWorkerID(id) {
+			return Config{}, fmt.Errorf("invalid WORKER_ID")
+		}
+		c.WorkerID = id
+	}
+	if raw, ok := lookup("WORKER_ALLOWLIST"); ok {
+		for entry := range strings.SplitSeq(raw, ",") {
+			ap, err := netip.ParseAddrPort(strings.TrimSpace(entry))
+			if err != nil || ap.Port() == 0 || ap.Addr().Zone() != "" || len(c.WorkerAllowlist) >= 64 {
+				return Config{}, fmt.Errorf("WORKER_ALLOWLIST requires up to 64 exact IP:port pairs")
+			}
+			c.WorkerAllowlist = append(c.WorkerAllowlist, netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()))
+		}
 	}
 
 	for _, field := range []struct {
@@ -104,6 +122,9 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			return Config{}, fmt.Errorf("%s must be a positive Go duration", field.key)
 		}
 		*field.dest = d
+	}
+	if c.PollInterval < time.Millisecond || c.PollInterval > time.Hour {
+		return Config{}, fmt.Errorf("POLL_INTERVAL must be between 1ms and 1h")
 	}
 	if c.SchedulerPollInterval < 10*time.Millisecond || c.SchedulerPollInterval > time.Hour {
 		return Config{}, fmt.Errorf("SCHEDULER_POLL_INTERVAL must be between 10ms and 1h")

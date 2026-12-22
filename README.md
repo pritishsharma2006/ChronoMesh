@@ -7,17 +7,17 @@ in their own HTTP handlers.
 
 ## Status
 
-CP-05 adds [atomic job claiming](#atomic-job-claiming) for independent workers.
-The standalone scheduler supports [recurring schedules](docs/api.md#recurring-schedules).
-The API accepts immediate and delayed jobs and provides lookup, filtering,
-cancellation and attempt history. The scheduler promotes due jobs and creates
-pending jobs from UTC cron schedules. PostgreSQL 17 owns all durable state.
-Both executables validate configuration, apply migrations and log JSON.
-Neither requires a running Redis instance.
+CP-06 adds concurrent HTTP execution. Three independent Go processes use
+PostgreSQL 17 as the source of truth. The API accepts and manages jobs and
+[recurring schedules](docs/api.md#recurring-schedules). The scheduler promotes
+delayed jobs and materializes due occurrences. Workers [claim jobs](#atomic-job-claiming),
+execute requests and persist outcomes. All three validate configuration, run
+migrations and log JSON. Redis is optional.
 
-**Pending jobs are not executed yet.** Workers, outbound requests, retries
-and recovery are planned. The API has no authentication or authorization.
-Keep the default loopback binding and provide access controls before sharing it.
+**Use only with trusted submitters.** The API has no authentication or
+authorization. Keep it isolated. Adding a worker enables outbound HTTP for
+existing pending jobs as well as new submissions. Retries, lease renewal
+and recovery are deferred.
 
 ## Run locally
 
@@ -25,46 +25,79 @@ Use Go 1.25.5 or a compatible newer toolchain and PostgreSQL 17. The following
 commands start the bundled local services, then the application. With an existing
 PostgreSQL database, set `DATABASE_URL` and skip the Compose command.
 
-```sh
+In PowerShell terminal 1, from the repository root, start the API.
+
+```powershell
 docker compose up -d --wait
 go run ./cmd/chronomesh
 ```
 
-Start the scheduler in a separate PowerShell terminal from the same directory
-with the same database settings. Multiple instances can run concurrently.
-The API and scheduler can start in either order.
+The three processes can start in any order. In terminal 2 run the scheduler.
 
 ```powershell
 go run ./cmd/scheduler
 ```
 
-In another PowerShell terminal, check the two API probes.
+In terminal 3 run the worker. The optional allowlist below enables only
+the local test listener used in this example. Omit it for normal public
+destinations. Set environment variables in the terminal running the process.
+
+```powershell
+$env:WORKER_ALLOWLIST = '127.0.0.1:9099'
+go run ./cmd/worker
+```
+
+### Controlled local execution
+
+Use an isolated development database with no unrelated pending jobs. Start
+a dedicated test receiver in terminal 4 with Python 3. It returns a fixed
+response without exposing files or logging request data.
+
+```powershell
+@'
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+class Receiver(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"received")
+    def log_message(self, *args):
+        pass
+ThreadingHTTPServer(("127.0.0.1", 9099), Receiver).serve_forever()
+'@ | python -
+```
+
+In terminal 5 check the API, submit a job and inspect the attempt.
 
 ```powershell
 curl.exe -i http://127.0.0.1:8080/healthz
 curl.exe -i http://127.0.0.1:8080/readyz
-```
-
-Both return HTTP 200 with `{"status":"ok"}` when healthy. Liveness only checks
-the process. Readiness pings PostgreSQL with a two-second deadline and returns
-HTTP 503 with `{"status":"unavailable"}` on failure. Neither checks Redis.
-Try a local submission from PowerShell.
-
-```powershell
 $jobs = 'http://127.0.0.1:8080/api/v1/jobs'
-$body = @{ name = 'demo'; target_url = 'https://example.org/task' } | ConvertTo-Json
-$job = Invoke-RestMethod -Method Post -Uri $jobs -ContentType 'application/json' -Body $body
-Invoke-RestMethod -Uri "$jobs/$($job.id)"
+$body = @{
+    name = 'demo'
+    target_url = 'http://127.0.0.1:9099/receive'
+    payload = @{ event = 'demo' }
+} | ConvertTo-Json -Depth 4
+$submitted = Invoke-RestMethod -Method Post -Uri $jobs -ContentType 'application/json' -Body $body
+$uri = "$jobs/$($submitted.id)"
+for ($i = 0; $i -lt 40; $i++) {
+    $current = Invoke-RestMethod -Uri $uri
+    if ($current.completed_at) { break }
+    Start-Sleep -Milliseconds 500
+}
+$current.status
+(Invoke-RestMethod -Uri "$uri/attempts").attempts
 ```
 
-See the [API reference](docs/api.md) for idempotency, pagination, cancellation,
-responses and errors. Press Ctrl+C in each process terminal to shut down.
-The API drains HTTP requests. The scheduler cancels pending database work and
-closes the pool within the configured shutdown window.
+Expect `succeeded`, HTTP 200 and the excerpt `received`. Press Ctrl+C in
+each terminal when finished. Liveness checks the API process. Readiness
+pings PostgreSQL with a two-second deadline and returns HTTP 503 if it is
+unavailable. Neither probe checks worker health or Redis.
 
 ## Configuration
 
-The binary reads the process environment at startup. Unset variables use these
+Each process reads the process environment at startup. Unset variables use these
 local defaults. Explicitly empty values fail validation.
 
 ```dotenv
@@ -75,6 +108,7 @@ DB_MAX_CONNS=10
 DB_STARTUP_TIMEOUT=15s
 DATABASE_URL=postgres://chronomesh:chronomesh_dev@127.0.0.1:5433/chronomesh?sslmode=disable
 REDIS_URL=redis://127.0.0.1:6380/0
+# Optional WORKER_ID and WORKER_ALLOWLIST are unset by default.
 WORKER_CONCURRENCY=4
 POLL_INTERVAL=1s
 SCHEDULER_POLL_INTERVAL=1s
@@ -108,7 +142,7 @@ listening if PostgreSQL or migrations fail.
 | `SCHEDULER_OPERATION_TIMEOUT` | 10s | 10ms through 5m for each phase, including its whole batch |
 
 The scheduler runs once on startup and waits between completed passes.
-It uses its own poll interval. `POLL_INTERVAL` remains reserved for workers.
+It uses its own poll interval. `POLL_INTERVAL` controls workers.
 Idle passes log at debug level. Active passes report promotion, creation and
 verified occurrence counts. Database startup or migration failure stops startup.
 Once running, operation failures trigger automatic retries with increasing
@@ -146,11 +180,103 @@ and job creation. No new job can materialize after disable commits. Previous
 jobs remain independent. Uniqueness here covers persisted occurrences only.
 External handlers must eventually tolerate duplicate execution.
 
+## Worker execution
+
+Each `go run ./cmd/worker` process has one dispatcher and shares a PostgreSQL
+pool and an HTTP client across its slots. Processes can start independently.
+The dispatcher polls immediately, requests at most one job per free slot and
+dispatches each committed claim directly. A slot stays occupied through result
+persistence. No local backlog accumulates. A full worker pauses polling until
+a slot opens. Empty or partial batches wait for the normal interval. Claim
+errors delay the next poll by 1, 2, 4, 8, 16 and then 30 seconds. A successful
+poll resets that delay. A new poll never assumes a previous commit rolled back.
+
+| Setting | Default | Worker behavior |
+| --- | --- | --- |
+| `WORKER_ID` | Generated | Hostname up to 64 bytes or a fallback prefix plus a cryptographically random process identifier. Overrides follow the claim rules below. |
+| `WORKER_CONCURRENCY` | 4 | 1–100 slots per process. Size this for payload memory, database capacity and downstream load. |
+| `WORKER_ALLOWLIST` | Unset | Up to 64 comma-separated trusted literal IP and port pairs. Omit to deny all private and loopback targets. |
+| `POLL_INTERVAL` | 1s | 1ms–1h. Short intervals increase database load. |
+| `JOB_TIMEOUT` | 5m | API default stored per job. The worker uses the persisted timeout. |
+| `LEASE_DURATION` | 30s | Must exceed 100ms to start a worker. No renewal yet. |
+| `SHUTDOWN_TIMEOUT` | 10s | Shared drain and cleanup window. |
+
+### HTTP and network policy
+
+**Only run ChronoMesh as a trusted internal service.** Any submitter can
+cause outbound requests and read stored response excerpts. Require access
+controls and independent network isolation. Avoid secrets in URLs, payloads
+and responses. The worker never logs this content.
+
+The worker validates the stored task, sends JSON for POST, PUT, PATCH, DELETE
+and OPTIONS and omits bodies on GET and HEAD. See the
+[wire contract and result fields](docs/api.md#execution-results). Each job
+gets one HTTP/1.1 exchange. A shared transport disables connection reuse to
+avoid implicit replay on stale pooled connections and to enforce fresh dial
+checks. Proxies from the environment, redirect following and automatic
+decompression are disabled. TLS certificate verification stays enabled.
+
+At dial time, every DNS answer must pass policy. A single denied address
+rejects the destination. The worker dials the first validated numeric address
+directly, keeping the original HTTP Host and TLS name. It does not resolve
+the name a second time. IPv4-mapped addresses are normalized. Loopback and
+private addresses are denied by default. Link-local, unspecified, multicast,
+carrier-grade NAT, documentation, benchmarking, transition, reserved and
+known metadata destinations remain blocked, even with an allowlist entry.
+Public IPv6 is restricted to ordinary global unicast within `2000::/3`.
+Review the IANA [IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry/)
+and [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/)
+special-purpose registries when updating these exclusions.
+
+Only literal private and loopback targets with an exact trusted port can
+use the exception, for example `127.0.0.1:9099,[::1]:9099`. Hostnames cannot
+use the exception through DNS. Trusting a pair permits every supported method
+and path on that service. Configure each worker consistently. Network policy
+is operator-only and is checked at execution, so a syntactically valid job
+can still fail with `network_policy`.
+
+### Deadlines, results and shutdown
+
+The worker charges the entire claim round trip against the lease using a local
+monotonic clock. It also checks the returned expiry and uses the shorter
+budget, reserving 20% of the original lease (100ms minimum, 2s maximum)
+for persistence. Keep machine clocks synchronized. A fast worker clock can
+shorten execution. A slow clock cannot add time. The persisted job timeout
+can only reduce this budget. **A default five-minute job gets at most about
+28 seconds under the default lease**, less claim and dispatch latency.
+Insufficient time prevents sending the request. DNS and connection setup
+and the TLS handshake each have a ten-second cap within the request budget.
+
+After HTTP, [`Jobs.Complete`](internal/postgres/completion.go) locks the
+matching running job and attempt, checking both IDs, worker, token and
+attempt number. PostgreSQL samples its clock after locking and rejects
+expired ownership. Duplicate or stale completion returns `ErrOwnershipLost`.
+Both rows receive the same completion time in one transaction. The job
+clears its owner, token and lease. The attempt retains historical credentials.
+The count and original submission and occurrence identities stay unchanged.
+An attempt update failure or unexpected row count rolls back the transaction.
+
+Success records `succeeded` and clears the job error. **Until CP-10 every
+failure goes directly to `dead_letter` with a `failed` attempt**, even when
+attempts remain. There is no retry scheduling. A completion error is logged
+without replaying the HTTP operation. A lost commit acknowledgement can mean
+the result was stored. Otherwise the job may stay running past lease expiry
+until CP-09 recovery.
+
+Ctrl+C or SIGTERM stops polling. Already active requests can drain. A claim
+returned during shutdown that has not started is finalized as interrupted
+when ownership permits. The final fifth of the shutdown window (at most two
+seconds) is reserved for persistence after cancelling unfinished requests.
+Completion uses a separate context bounded by ten seconds and the cleanup
+deadline. The process waits for slots to exit before closing resources.
+Cancelling a request cannot undo an external effect. Downstream handlers
+should deduplicate using the stable job ID. No exactly-once guarantee applies.
+
 ## Atomic job claiming
 
 Only trusted internal worker code can call
 [`Jobs.Claim(ctx, workerID, limit, leaseDuration)`](internal/postgres/claiming.go).
-Neither executable calls it yet. An empty poll returns an empty slice and no error.
+An empty poll returns an empty slice and no error.
 Worker IDs are 1–128 UTF-8 bytes without control characters or surrounding
 whitespace. Invalid requests return `ErrInvalid` before database access.
 Use `Config.LeaseDuration` and request only as many jobs as there are free
@@ -199,11 +325,9 @@ cancellation makes it ineligible. If claiming wins, cancellation rechecks
 the status after waiting and returns HTTP 409. The scheduler promotes only
 scheduled jobs. Revisiting a recurring occurrence preserves its ownership.
 
-Worker IDs identify processes for diagnostics. Future writes must match both
-job ID and claim token and check current lease validity. UUIDs are private
-ownership credentials with no monotonic fencing order. Commit and delivery
-can consume lease time. **CP-06 must check the lease before starting work
-and never start with an expired lease.** Renewal and recovery are deferred.
+Worker IDs identify processes for diagnostics. Completion verifies both
+job ID and claim token and checks lease validity. UUIDs are private
+ownership credentials with no monotonic fencing order.
 
 A connection loss during commit can leave the outcome unknown. The caller
 receives an error and no claims. The repository never automatically retries.
@@ -305,7 +429,8 @@ returns `ErrNotFound`.
 Submission uses PostgreSQL time to choose pending or scheduled. The scheduler
 promotes due scheduled jobs to pending. Cancellation is available for pending,
 scheduled and retry_wait. Internal claiming changes pending to running.
-Other transitions in this table are planned.
+Completion changes running to succeeded or dead_letter. Transitions
+into and out of retry_wait remain planned.
 
 | From | Possible next states |
 | --- | --- |
@@ -319,13 +444,13 @@ update is exposed.
 
 ## Planned V1 architecture
 
-- Future workers will use the claiming repository. Redis will provide optional
+- Redis will provide optional
   wake-ups. Polling PostgreSQL will cover missed notifications.
 - Workers will renew leases via heartbeats. A recovery service will reclaim
   abandoned jobs. Claim tokens will prevent stale workers from updating state.
 - Execution will target at-least-once delivery within retry limits. HTTP
   handlers must tolerate duplicates even with idempotent submission. Plans
-  include bounded execution, backoff with jitter, dead letters and replay.
+  include backoff with jitter and dead-letter replay.
 - The current stack uses Go's net/http, log/slog, pgx/v5 and robfig/cron/v3.
   Planned integrations include go-redis/v9 and Prometheus.
 
@@ -365,7 +490,7 @@ try {
     }
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL unavailable' }
     $env:TEST_DATABASE_URL = "postgres://chronomesh:localtest@127.0.0.1:$port/chronomesh_test?sslmode=disable"
-    go test -count=1 -v -run '^TestPostgres' ./internal/postgres ./internal/api ./cmd/scheduler
+    go test -count=1 -v -run '^TestPostgres' ./internal/postgres ./internal/api ./cmd/scheduler ./cmd/worker
     if ($LASTEXITCODE -ne 0) { throw 'Integration tests failed' }
     go test -count=10 -run '^TestPostgres(Concurrency|Idempotency)$' ./internal/api
     if ($LASTEXITCODE -ne 0) { throw 'Concurrency tests failed' }
@@ -373,6 +498,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Scheduler concurrency tests failed' }
     go test -count=10 -run '^TestPostgresClaim(Concurrency|Cancellation)$' ./internal/postgres
     if ($LASTEXITCODE -ne 0) { throw 'Claim concurrency tests failed' }
+    go test -count=10 -run '^(TestPostgresWorkerEndToEnd|TestPostgresComplete.*|TestPool.*)$' ./internal/api ./internal/postgres ./internal/worker
+    if ($LASTEXITCODE -ne 0) { throw 'Worker tests failed' }
     go test -count=1 ./...
 } finally {
     Remove-Item Env:TEST_DATABASE_URL -ErrorAction SilentlyContinue

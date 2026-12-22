@@ -11,6 +11,11 @@ import (
 	"unicode/utf8"
 )
 
+func ValidWorkerID(id string) bool {
+	return len(id) > 0 && len(id) <= 128 && utf8.ValidString(id) &&
+		strings.TrimSpace(id) == id && strings.IndexFunc(id, unicode.IsControl) < 0
+}
+
 // ValidLeaseDuration keeps configuration and the database interval in sync.
 func ValidLeaseDuration(d time.Duration) bool {
 	return d >= time.Millisecond && d <= 24*time.Hour && d%time.Millisecond == 0

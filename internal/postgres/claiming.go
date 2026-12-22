@@ -2,10 +2,7 @@ package postgres
 
 import (
 	"context"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -26,9 +23,7 @@ type ClaimedJob struct {
 }
 
 func validClaim(workerID string, limit int, lease time.Duration) bool {
-	return len(workerID) > 0 && len(workerID) <= 128 && utf8.ValidString(workerID) &&
-		strings.TrimSpace(workerID) == workerID && strings.IndexFunc(workerID, unicode.IsControl) < 0 &&
-		limit >= 1 && limit <= 100 && job.ValidLeaseDuration(lease)
+	return job.ValidWorkerID(workerID) && limit >= 1 && limit <= 100 && job.ValidLeaseDuration(lease)
 }
 
 const claimOrder = "priority DESC, scheduled_at, created_at, id"
