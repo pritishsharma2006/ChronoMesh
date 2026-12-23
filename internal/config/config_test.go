@@ -22,7 +22,7 @@ func TestValid(t *testing.T) {
 		AppEnv: "development", HTTPAddr: "127.0.0.1:8080", LogLevel: slog.LevelInfo,
 		DatabaseURL: "postgres://chronomesh:chronomesh_dev@127.0.0.1:5433/chronomesh?sslmode=disable",
 		RedisURL:    "redis://127.0.0.1:6380/0", WorkerConcurrency: 4,
-		PollInterval: time.Second, LeaseDuration: 30 * time.Second, HeartbeatInterval: 10 * time.Second,
+		PollInterval: time.Second, LeaseDuration: 30 * time.Second, HeartbeatInterval: 10 * time.Second, HeartbeatOperationTimeout: 2 * time.Second,
 		JobTimeout: 5 * time.Minute, ShutdownTimeout: 10 * time.Second,
 	}
 	custom := Config{
@@ -32,7 +32,7 @@ func TestValid(t *testing.T) {
 		AppEnv: "test", HTTPAddr: "[::1]:65535", LogLevel: slog.LevelDebug,
 		DatabaseURL: "postgresql://user:p%40ss@[::1]/db", RedisURL: "rediss://cache/2",
 		WorkerID: "worker-1", WorkerAllowlist: []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:8000"), netip.MustParseAddrPort("[::1]:8080")},
-		WorkerConcurrency: 1, PollInterval: time.Millisecond, LeaseDuration: 2 * time.Millisecond, HeartbeatInterval: time.Millisecond,
+		WorkerConcurrency: 1, PollInterval: time.Millisecond, LeaseDuration: 103 * time.Millisecond, HeartbeatInterval: time.Millisecond, HeartbeatOperationTimeout: time.Millisecond,
 		JobTimeout: 90 * time.Second, ShutdownTimeout: time.Minute,
 	}
 	for _, tc := range []struct {
@@ -43,7 +43,7 @@ func TestValid(t *testing.T) {
 		{"defaults", nil, defaults},
 		{"overrides", env{"SCHEDULER_BATCH_SIZE": "1000", "SCHEDULER_POLL_INTERVAL": "10ms", "SCHEDULER_OPERATION_TIMEOUT": "5m", "DB_MAX_CONNS": "1", "DB_STARTUP_TIMEOUT": "1m", "APP_ENV": "test", "HTTP_ADDR": "[::1]:65535", "LOG_LEVEL": "DEBUG",
 			"DATABASE_URL": custom.DatabaseURL, "REDIS_URL": custom.RedisURL, "REDIS_NOTIFICATIONS_ENABLED": "false", "REDIS_NOTIFICATION_CHANNEL": "test_1:queue.v1", "REDIS_OPERATION_TIMEOUT": "10ms", "WORKER_CONCURRENCY": "1", "WORKER_ID": "worker-1", "WORKER_ALLOWLIST": "127.0.0.1:8000, [::1]:8080",
-			"POLL_INTERVAL": "1ms", "LEASE_DURATION": "2ms", "HEARTBEAT_INTERVAL": "1ms", "JOB_TIMEOUT": "1m30s", "SHUTDOWN_TIMEOUT": "60s"}, custom},
+			"POLL_INTERVAL": "1ms", "LEASE_DURATION": "103ms", "HEARTBEAT_OPERATION_TIMEOUT": "1ms", "HEARTBEAT_INTERVAL": "1ms", "JOB_TIMEOUT": "1m30s", "SHUTDOWN_TIMEOUT": "60s"}, custom},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := load(tc.values.lookup)
@@ -78,7 +78,8 @@ func TestInvalid(t *testing.T) {
 		"WORKER_ALLOWLIST":            {"", "localhost:80", "[::1]:0", "*", "127.0.0.0/8", "127.0.0.1", "[fe80::1%en0]:80", strings.Repeat("127.0.0.1:80,", 64) + "127.0.0.1:80"},
 		"POLL_INTERVAL":               {"1ns", "2h"},
 		"WORKER_CONCURRENCY":          {"101", "", "-1", "0", "1.2", "9999999999999999999999"},
-		"HEARTBEAT_INTERVAL":          {"30s", "31s"},
+		"HEARTBEAT_INTERVAL":          {"30s", "31s", "26s", "1ns", "1.5ms"},
+		"HEARTBEAT_OPERATION_TIMEOUT": {"0s", "1ns", "10s1ms", "bad"},
 	}
 	for _, k := range []string{"REDIS_OPERATION_TIMEOUT", "SCHEDULER_POLL_INTERVAL", "SCHEDULER_OPERATION_TIMEOUT", "DB_STARTUP_TIMEOUT", "POLL_INTERVAL", "LEASE_DURATION", "HEARTBEAT_INTERVAL", "JOB_TIMEOUT", "SHUTDOWN_TIMEOUT"} {
 		cases[k] = append(cases[k], "", "0s", "-1s", "10", "999999999999h")

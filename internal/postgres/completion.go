@@ -31,8 +31,7 @@ const finishAttemptSQL = `UPDATE job_attempts SET status=$2, completed_at=$3,
 // Complete is single-use. A duplicate call loses ownership. A transport error
 // at commit leaves the outcome uncertain and must never cause HTTP replay.
 func (r *Jobs) Complete(ctx context.Context, c ClaimedJob, result job.ExecutionResult) error {
-	if !ValidID(c.JobID) || !ValidID(c.AttemptID) || !ValidID(c.ClaimToken) || !job.ValidWorkerID(c.WorkerID) ||
-		c.AttemptNumber < 1 || c.AttemptNumber > 100 || !result.Valid() {
+	if !validOwnership(c) || !result.Valid() {
 		return ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)

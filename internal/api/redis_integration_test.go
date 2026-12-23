@@ -71,6 +71,8 @@ func startReceiverWorker(t *testing.T, p *pgxpool.Pool, cfg config.Config, serve
 	t.Cleanup(pool.Close)
 	cfg.WorkerConcurrency = 1
 	cfg.LeaseDuration = 30 * time.Second
+	cfg.HeartbeatInterval = 10 * time.Second
+	cfg.HeartbeatOperationTimeout = 2 * time.Second
 	cfg.ShutdownTimeout = time.Second
 	executor := worker.NewHTTPExecutor(1, []netip.AddrPort{netip.MustParseAddrPort(server.Listener.Addr().String())})
 	t.Cleanup(executor.Close)

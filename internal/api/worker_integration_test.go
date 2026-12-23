@@ -88,7 +88,7 @@ func TestPostgresWorkerEndToEnd(t *testing.T) {
 			t.Fatal("second pool")
 		}
 		t.Cleanup(pool.Close)
-		cfg := config.Config{WorkerID: fmt.Sprintf("worker-%d", i), WorkerConcurrency: 2, PollInterval: 20 * time.Millisecond, LeaseDuration: 30 * time.Second, ShutdownTimeout: time.Second}
+		cfg := config.Config{WorkerID: fmt.Sprintf("worker-%d", i), HeartbeatInterval: 10 * time.Second, HeartbeatOperationTimeout: 2 * time.Second, WorkerConcurrency: 2, PollInterval: 20 * time.Millisecond, LeaseDuration: 30 * time.Second, ShutdownTimeout: time.Second}
 		exec := worker.NewHTTPExecutor(2, []netip.AddrPort{netip.MustParseAddrPort(service.Listener.Addr().String())})
 		t.Cleanup(exec.Close)
 		wg.Go(func() { worker.Run(ctx, postgres.NewJobs(pool), exec, cfg, slog.New(slog.DiscardHandler)) })

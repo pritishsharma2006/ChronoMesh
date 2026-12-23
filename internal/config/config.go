@@ -35,6 +35,7 @@ type Config struct {
 	PollInterval              time.Duration
 	LeaseDuration             time.Duration
 	HeartbeatInterval         time.Duration
+	HeartbeatOperationTimeout time.Duration
 	JobTimeout                time.Duration
 	ShutdownTimeout           time.Duration
 }
@@ -131,6 +132,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		{"SCHEDULER_OPERATION_TIMEOUT", "10s", &c.SchedulerOperationTimeout},
 		{"POLL_INTERVAL", "1s", &c.PollInterval},
 		{"LEASE_DURATION", "30s", &c.LeaseDuration},
+		{"HEARTBEAT_OPERATION_TIMEOUT", "2s", &c.HeartbeatOperationTimeout},
 		{"HEARTBEAT_INTERVAL", "10s", &c.HeartbeatInterval},
 		{"JOB_TIMEOUT", "5m", &c.JobTimeout},
 		{"SHUTDOWN_TIMEOUT", "10s", &c.ShutdownTimeout},
@@ -159,10 +161,17 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	if !job.ValidLeaseDuration(c.LeaseDuration) {
 		return Config{}, fmt.Errorf("LEASE_DURATION must be a whole number of milliseconds from 1ms through 24h")
 	}
-	if c.HeartbeatInterval >= c.LeaseDuration {
-		return Config{}, fmt.Errorf("HEARTBEAT_INTERVAL must be shorter than LEASE_DURATION")
+	if d := c.HeartbeatOperationTimeout; d < time.Millisecond || d > 10*time.Second || d%time.Millisecond != 0 {
+		return Config{}, fmt.Errorf("HEARTBEAT_OPERATION_TIMEOUT requires whole milliseconds from 1ms to 10s")
+	}
+	if c.HeartbeatInterval < time.Millisecond || c.HeartbeatInterval%time.Millisecond != 0 || c.HeartbeatInterval >= c.LeaseDuration-CompletionReserve(c.LeaseDuration)-c.HeartbeatOperationTimeout {
+		return Config{}, fmt.Errorf("HEARTBEAT_INTERVAL must use whole milliseconds and leave room in LEASE_DURATION for HEARTBEAT_OPERATION_TIMEOUT and completion")
 	}
 	return c, nil
+}
+
+func CompletionReserve(lease time.Duration) time.Duration {
+	return max(100*time.Millisecond, min(2*time.Second, lease/5))
 }
 
 func validPort(s string) bool {

@@ -17,10 +17,14 @@ import (
 )
 
 type testStore struct {
+	renew    func(context.Context, postgres.ClaimedJob, time.Duration) (postgres.LeaseRenewal, error)
 	claim    func(context.Context, int) ([]postgres.ClaimedJob, error)
 	complete func(context.Context, job.ExecutionResult) error
 }
 
+func (s testStore) RenewLease(ctx context.Context, c postgres.ClaimedJob, d time.Duration) (postgres.LeaseRenewal, error) {
+	return s.renew(ctx, c, d)
+}
 func (s testStore) Claim(ctx context.Context, _ string, n int, _ time.Duration) ([]postgres.ClaimedJob, error) {
 	return s.claim(ctx, n)
 }
@@ -35,7 +39,7 @@ func (f execFunc) Execute(ctx context.Context, c postgres.ClaimedJob) job.Execut
 }
 
 func workerConfig() config.Config {
-	return config.Config{WorkerID: "worker", WorkerConcurrency: 2, PollInterval: time.Second, LeaseDuration: 30 * time.Second, ShutdownTimeout: 5 * time.Second}
+	return config.Config{HeartbeatInterval: 10 * time.Second, HeartbeatOperationTimeout: 2 * time.Second, WorkerID: "worker", WorkerConcurrency: 2, PollInterval: time.Second, LeaseDuration: 30 * time.Second, ShutdownTimeout: 5 * time.Second}
 }
 func testClaim() postgres.ClaimedJob {
 	return postgres.ClaimedJob{JobID: "id", WorkerID: "worker", ClaimToken: "SECRET", StartedAt: time.Now(), LeaseExpiresAt: time.Now().Add(30 * time.Second), AttemptNumber: 1,
@@ -132,6 +136,7 @@ func TestPoolShutdown(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				var calls, recorded int
+				var expiredReturned bool
 				var outcome job.ExecutionResult
 				cfg := workerConfig()
 				cfg.WorkerConcurrency = 1
@@ -141,6 +146,12 @@ func TestPoolShutdown(t *testing.T) {
 					case "claim":
 						<-ctx.Done()
 					case "expired":
+						// Expired claims skip completion. Stop on the next poll.
+						if expiredReturned {
+							cancel()
+							return nil, nil
+						}
+						expiredReturned = true
 						c.LeaseExpiresAt = time.Now().Add(-time.Second)
 					case "insufficient":
 						time.Sleep(29 * time.Second)
@@ -174,6 +185,12 @@ func TestPoolShutdown(t *testing.T) {
 					cancel()
 				}
 				<-done
+				if scenario == "expired" {
+					if calls != 0 || recorded != 0 {
+						t.Fatal("expired claim executed or finalized")
+					}
+					return
+				}
 				if recorded != 1 {
 					t.Fatal("lost claim")
 				}
@@ -200,15 +217,66 @@ func TestPoolShutdown(t *testing.T) {
 	}
 }
 
+func TestUnstartedClaimDeadline(t *testing.T) {
+	const s = time.Second
+	for _, tc := range []struct {
+		name             string
+		dbLease, elapsed time.Duration
+		shutdown         bool
+		want             job.Failure
+		window           time.Duration
+	}{
+		{"expired at return", 4 * s, 4 * s, false, "", 0},
+		{"expired during shutdown", 40 * s, 31 * s, true, "", 0},
+		{"only reserve remains", 4 * s, 2 * s, false, job.LeaseBudget, 2 * s},
+		{"configured lease shorter", 40 * s, 29 * s, false, job.LeaseBudget, s},
+		{"shutdown before HTTP", 6 * s, 2 * s, true, job.Interrupted, 4 * s},
+		{"shutdown completion cap", 30 * s, s, true, job.Interrupted, 10 * s},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				poll, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				start := time.Now()
+				c := testClaim()
+				c.StartedAt = start.UTC().Add(24 * time.Hour)
+				c.LeaseExpiresAt = c.StartedAt.Add(tc.dbLease)
+				time.Sleep(tc.elapsed)
+				if tc.shutdown {
+					cancel()
+				}
+				execute := execFunc(func(context.Context, postgres.ClaimedJob) job.ExecutionResult {
+					t.Error("unexpected HTTP execution")
+					return job.ExecutionResult{HTTPStatus: 200}
+				})
+				calls := 0
+				store := testStore{complete: func(ctx context.Context, result job.ExecutionResult) error {
+					calls++
+					end, ok := ctx.Deadline()
+					if !ok || time.Until(end) != tc.window || ctx.Err() != nil || result.Failure != tc.want {
+						t.Fatalf("deadline in %v, error %v, failure %q", time.Until(end), ctx.Err(), result.Failure)
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				}}
+				process(poll, t.Context(), t.Context(), store, execute, c, start, workerConfig(), slog.New(slog.DiscardHandler))
+				if calls > 1 || (calls == 0) != (tc.window == 0) || time.Since(start) != tc.elapsed+tc.window {
+					t.Fatalf("completion calls %d, elapsed %v", calls, time.Since(start))
+				}
+			})
+		})
+	}
+}
+
 func TestDeadline(t *testing.T) {
 	c := testClaim()
 	now := c.StartedAt
 	c.LeaseExpiresAt = now.Add(30 * time.Second)
-	if got := executionDeadline(c, now.Add(-5*time.Second), now, 30*time.Second).Sub(now); got != 23*time.Second {
+	if got := executionDeadline(c, initialOwnershipEnd(c, now.Add(-5*time.Second), 30*time.Second), now, 30*time.Second).Sub(now); got != 23*time.Second {
 		t.Fatal(got)
 	}
 	c.TimeoutMS = 150
-	if got := executionDeadline(c, now, now, 30*time.Second).Sub(now); got != 150*time.Millisecond {
+	if got := executionDeadline(c, now.Add(30*time.Second), now, 30*time.Second).Sub(now); got != 150*time.Millisecond {
 		t.Fatal(got)
 	}
 }

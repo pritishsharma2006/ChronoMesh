@@ -196,9 +196,13 @@ key. No ownership secrets, custom headers or stored credentials are sent.
 
 Workers neither follow redirects nor retry requests. In CP-06 a failure is
 terminal even when `max_attempts` has capacity. CP-10 will add retry-aware
-transitions. The default five-minute job timeout is capped by lease time,
-typically under 28 seconds with the default 30-second lease. The worker
-reserves time for completion. Renewal and recovery remain deferred.
+transitions. The persisted timeout (default five minutes) remains absolute.
+[Worker heartbeats](../README.md#deadlines-results-and-shutdown) renew a
+running attempt's PostgreSQL lease (default 30 seconds) without changing
+its number, start time or timeout. Redis connectivity is irrelevant to renewal.
+Expired ownership cannot be revived. Losing ownership cancels local execution
+and may leave an unresolved running attempt until CP-09. Cancellation cannot
+undo remote side effects. No heartbeat endpoint or ownership secrets are exposed.
 
 Inspect `GET /api/v1/jobs/{id}/attempts` for `http_status` (null before a
 valid response), `response_excerpt` and `error_details`. The worker reads

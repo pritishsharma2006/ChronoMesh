@@ -7,8 +7,8 @@ in their own HTTP handlers.
 
 ## Status
 
-CP-07 adds [optional Redis wakeups](#redis-availability-notifications) to
-concurrent HTTP execution. Three independent Go processes use
+CP-08 adds renewable job leases to concurrent HTTP execution with
+[optional Redis wakeups](#redis-availability-notifications). Three independent Go processes use
 PostgreSQL 17 as the source of truth. The API accepts and manages jobs and
 [recurring schedules](docs/api.md#recurring-schedules). The scheduler promotes
 delayed jobs and materializes due occurrences. Workers [claim jobs](#atomic-job-claiming),
@@ -17,8 +17,8 @@ migrations and log JSON. Redis is optional.
 
 **Use only with trusted submitters.** The API has no authentication or
 authorization. Keep it isolated. Adding a worker enables outbound HTTP for
-existing pending jobs as well as new submissions. Retries, lease renewal
-and recovery are deferred.
+existing pending jobs as well as new submissions. Automatic retries and expired-lease
+recovery are deferred.
 
 ## Run locally
 
@@ -120,6 +120,7 @@ SCHEDULER_BATCH_SIZE=100
 SCHEDULER_OPERATION_TIMEOUT=10s
 LEASE_DURATION=30s
 HEARTBEAT_INTERVAL=10s
+HEARTBEAT_OPERATION_TIMEOUT=2s
 JOB_TIMEOUT=5m
 SHUTDOWN_TIMEOUT=10s
 ```
@@ -289,7 +290,9 @@ poll resets that delay. A new poll never assumes a previous commit rolled back.
 | `WORKER_ALLOWLIST` | Unset | Up to 64 comma-separated trusted literal IP and port pairs. Omit to deny all private and loopback targets. |
 | `POLL_INTERVAL` | 1s | 1ms–1h. Short intervals increase database load. |
 | `JOB_TIMEOUT` | 5m | API default stored per job. The worker uses the persisted timeout. |
-| `LEASE_DURATION` | 30s | Must exceed 100ms to start a worker. No renewal yet. |
+| `LEASE_DURATION` | 30s | Renewable ownership window, subject to the safety check below. |
+| `HEARTBEAT_INTERVAL` | 10s | Whole milliseconds between renewal starts. |
+| `HEARTBEAT_OPERATION_TIMEOUT` | 2s | 1ms–10s in whole milliseconds per renewal, including pool wait. |
 | `SHUTDOWN_TIMEOUT` | 10s | Shared drain and cleanup window. |
 
 ### HTTP and network policy
@@ -328,13 +331,76 @@ can still fail with `network_policy`.
 
 ### Deadlines, results and shutdown
 
-The worker charges the entire claim round trip against the lease using a local
-monotonic clock. It also checks the returned expiry and uses the shorter
-budget, reserving 20% of the original lease (100ms minimum, 2s maximum)
-for persistence. Keep machine clocks synchronized. A fast worker clock can
-shorten execution. A slow clock cannot add time. The persisted job timeout
-can only reduce this budget. **A default five-minute job gets at most about
-28 seconds under the default lease**, less claim and dispatch latency.
+A lease authorizes one attempt until its PostgreSQL expiry. Each active slot
+renews independently, even during Redis outages and the HTTP shutdown drain.
+[`RenewLease`](internal/postgres/renewal.go) uses the same job and attempt
+locks and credentials as completion. After locking it samples `clock_timestamp()`
+and checks strict, unexpired ownership. It keeps the later of the old expiry
+and database time plus the lease. Only the job expiry and update time change.
+No Redis publication, new attempt or expired ownership revival occurs.
+
+Reserve 20% of the lease for completion, clamped to 100ms–2s. The heartbeat
+interval plus its operation timeout plus this reserve must be **strictly less**
+than the lease. A worker starts its local monotonic timer before each claim
+or renewal. It adds the smaller of the configured duration and the difference
+between the two returned database timestamps, then subtracts the reserve.
+This charges the full round trip and avoids comparing clocks across hosts.
+Only a timely acknowledged commit resets the ownership timer. The separate
+absolute job timeout never moves. A five-minute task can span many 30-second
+leases. This assumes normally advancing clocks. Clock jumps, suspension or
+a paused process can invalidate local estimates. PostgreSQL checks ownership
+again at completion.
+
+Confirmed loss cancels HTTP and suppresses stale completion. An unavailable
+database, timeout or uncertain commit grants no additional time. One retry
+is allowed if its delay and full operation budget fit before the confirmed
+cutoff. The delay is one quarter interval clamped to 50ms–1s. Otherwise
+execution stops at that cutoff. HTTP is never replayed. Once HTTP finishes,
+the worker cancels and joins any renewal before completing once within the
+remaining confirmed lease and shutdown budgets. An unresolved job may stay
+running until CP-09. A token cannot fence effects at an external service.
+Keep using the stable job ID to deduplicate downstream requests.
+
+At full load each process has at most one in-flight renewal per slot. Defaults
+mean four concurrent renewals at most and about 0.4 transactions per second
+during sustained execution. Each uses two statements plus transaction control.
+Pool waits consume the same budget. Size `DB_MAX_CONNS` for simultaneous
+claims, renewals and completion, especially when a batch starts together.
+
+#### Verify a long job in PowerShell
+
+Use the controlled receiver from the local example with these lines as the
+first two indented statements in `do_POST` to delay the response five seconds.
+
+```python
+        import time
+        time.sleep(5)
+```
+
+Start the API and scheduler as above. Start the worker in a fresh terminal.
+
+```powershell
+$env:LEASE_DURATION = '2s'
+$env:HEARTBEAT_INTERVAL = '500ms'
+$env:HEARTBEAT_OPERATION_TIMEOUT = '300ms'
+$env:WORKER_ALLOWLIST = '127.0.0.1:9099'
+$env:LOG_LEVEL = 'debug'
+go run ./cmd/worker
+```
+
+Submit from another terminal and check for one successful attempt and
+multiple `lease renewed` messages in the worker log.
+
+```powershell
+$jobs = 'http://127.0.0.1:8080/api/v1/jobs'
+$body = @{name='long'; target_url='http://127.0.0.1:9099/receive'; timeout_ms=10000} | ConvertTo-Json
+$j = Invoke-RestMethod -Method Post -Uri $jobs -ContentType 'application/json' -Body $body
+Start-Sleep -Seconds 8
+(Invoke-RestMethod "$jobs/$($j.id)/attempts").attempts
+```
+
+#### Finalization
+
 Insufficient time prevents sending the request. DNS and connection setup
 and the TLS handshake each have a ten-second cap within the request budget.
 
@@ -535,7 +601,7 @@ update is exposed.
 
 ## Planned V1 architecture
 
-- Workers will renew leases via heartbeats. A recovery service will reclaim
+- A recovery service will reclaim
   abandoned jobs. Claim tokens will prevent stale workers from updating state.
 - Execution will target at-least-once delivery within retry limits. HTTP
   handlers must tolerate duplicates even with idempotent submission. Plans
