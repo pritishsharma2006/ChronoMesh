@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/pritishsharma2006/ChronoMesh/internal/job"
 	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
 )
 
@@ -19,6 +20,9 @@ func (h handler) submit(w http.ResponseWriter, r *http.Request) (int, any) {
 		return reject(failure(err))
 	}
 	if created {
+		if j.Status == job.Pending && h.publish != nil {
+			h.publish(r.Context())
+		}
 		w.Header().Set("Location", "/api/v1/jobs/"+j.ID)
 		return http.StatusCreated, detail(j)
 	}

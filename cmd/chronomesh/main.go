@@ -14,6 +14,7 @@ import (
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/api"
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
+	"github.com/pritishsharma2006/ChronoMesh/internal/notify"
 	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
 )
 
@@ -45,12 +46,17 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	cancel()
+	publisher, err := notify.NewPublisher(cfg, logger.With("component", "api"))
+	if err != nil {
+		return err
+	}
+	defer publisher.Close()
 	ln, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		return err
 	}
 	logger.Info("listening", "environment", cfg.AppEnv, "address", ln.Addr().String())
-	routes := api.New(postgres.NewJobs(pool), postgres.NewSchedules(pool), cfg.JobTimeout, logger)
+	routes := api.NewWithPublisher(postgres.NewJobs(pool), postgres.NewSchedules(pool), cfg.JobTimeout, logger, publisher.Publish)
 	return serve(ctx, ln, cfg.ShutdownTimeout, pool.Ping, routes)
 }
 

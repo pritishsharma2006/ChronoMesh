@@ -30,6 +30,7 @@ type ScheduleStore interface {
 }
 
 type handler struct {
+	publish   func(context.Context)
 	schedules ScheduleStore
 	store     Store
 	timeout   time.Duration
@@ -68,7 +69,11 @@ func failure(err error) *problem {
 type endpoint func(http.ResponseWriter, *http.Request) (int, any)
 
 func New(store Store, scheduleStore ScheduleStore, timeout time.Duration, logger *slog.Logger) http.Handler {
-	h := handler{store: store, schedules: scheduleStore, timeout: timeout, logger: logger}
+	return NewWithPublisher(store, scheduleStore, timeout, logger, nil)
+}
+
+func NewWithPublisher(store Store, scheduleStore ScheduleStore, timeout time.Duration, logger *slog.Logger, publish func(context.Context)) http.Handler {
+	h := handler{publish: publish, store: store, schedules: scheduleStore, timeout: timeout, logger: logger}
 	mux := http.NewServeMux()
 	const jobs = "/api/v1/jobs"
 	mux.HandleFunc("POST "+jobs, h.wrap(h.submit))

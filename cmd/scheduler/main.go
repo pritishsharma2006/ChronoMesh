@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
+	"github.com/pritishsharma2006/ChronoMesh/internal/notify"
 	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
 	"github.com/pritishsharma2006/ChronoMesh/internal/scheduler"
 )
@@ -62,7 +63,12 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	publisher, err := notify.NewPublisher(cfg, logger.With("component", "scheduler"))
+	if err != nil {
+		return err
+	}
+	defer publisher.Close()
 	logger.Info("scheduler started", "poll_interval", cfg.SchedulerPollInterval, "batch_size", cfg.SchedulerBatchSize)
-	scheduler.Run(ctx, postgres.NewSchedules(pool), cfg, logger)
+	scheduler.RunWithPublisher(ctx, postgres.NewSchedules(pool), cfg, logger, publisher.Publish)
 	return nil
 }

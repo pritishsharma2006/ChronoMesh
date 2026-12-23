@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,9 @@ type Config struct {
 	LogLevel                  slog.Level
 	DatabaseURL               string
 	RedisURL                  string
+	RedisNotificationsEnabled bool
+	RedisNotificationChannel  string
+	RedisOperationTimeout     time.Duration
 	WorkerID                  string
 	WorkerAllowlist           []netip.AddrPort
 	WorkerConcurrency         int
@@ -34,6 +38,8 @@ type Config struct {
 	JobTimeout                time.Duration
 	ShutdownTimeout           time.Duration
 }
+
+var channelPattern = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
 
 func Load() (Config, error) { return load(os.LookupEnv) }
 
@@ -72,7 +78,18 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	if !validURL(c.DatabaseURL, "postgres", "postgresql") {
 		return Config{}, fmt.Errorf("DATABASE_URL must be a valid postgres or postgresql URL with a host")
 	}
-	if !validURL(c.RedisURL, "redis", "rediss") {
+	switch get("REDIS_NOTIFICATIONS_ENABLED", "true") {
+	case "true":
+		c.RedisNotificationsEnabled = true
+	case "false":
+	default:
+		return Config{}, fmt.Errorf("REDIS_NOTIFICATIONS_ENABLED must be true or false")
+	}
+	c.RedisNotificationChannel = get("REDIS_NOTIFICATION_CHANNEL", "chronomesh:v1:jobs:available")
+	if !channelPattern.MatchString(c.RedisNotificationChannel) {
+		return Config{}, fmt.Errorf("REDIS_NOTIFICATION_CHANNEL requires 1–128 ASCII letters, digits or ._:-")
+	}
+	if !validURL(c.RedisURL, "redis", "rediss") || strings.Contains(c.RedisURL, "?") {
 		return Config{}, fmt.Errorf("REDIS_URL must be a valid redis or rediss URL with a host and optional database number")
 	}
 	maxConns, err := strconv.ParseInt(get("DB_MAX_CONNS", "10"), 10, 32)
@@ -109,6 +126,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		dest          *time.Duration
 	}{
 		{"DB_STARTUP_TIMEOUT", "15s", &c.DBStartupTimeout},
+		{"REDIS_OPERATION_TIMEOUT", "500ms", &c.RedisOperationTimeout},
 		{"SCHEDULER_POLL_INTERVAL", "1s", &c.SchedulerPollInterval},
 		{"SCHEDULER_OPERATION_TIMEOUT", "10s", &c.SchedulerOperationTimeout},
 		{"POLL_INTERVAL", "1s", &c.PollInterval},
@@ -122,6 +140,9 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			return Config{}, fmt.Errorf("%s must be a positive Go duration", field.key)
 		}
 		*field.dest = d
+	}
+	if c.RedisOperationTimeout < 10*time.Millisecond || c.RedisOperationTimeout > 5*time.Second {
+		return Config{}, fmt.Errorf("REDIS_OPERATION_TIMEOUT must be between 10ms and 5s")
 	}
 	if c.PollInterval < time.Millisecond || c.PollInterval > time.Hour {
 		return Config{}, fmt.Errorf("POLL_INTERVAL must be between 1ms and 1h")

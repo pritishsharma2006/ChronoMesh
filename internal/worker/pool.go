@@ -28,6 +28,12 @@ func backoff(previous time.Duration) time.Duration {
 // Run has a single dispatcher. A slot stays occupied until persistence ends.
 // Polling, in-flight HTTP and completion have separate cancellation lifetimes.
 func Run(ctx context.Context, store Store, executor Executor, cfg config.Config, logger *slog.Logger) {
+	RunWithWakeups(ctx, store, executor, cfg, logger, nil)
+}
+
+// RunWithWakeups serializes all claim triggers through the same timer.
+// A nil receive channel disables hints, including during database backoff.
+func RunWithWakeups(ctx context.Context, store Store, executor Executor, cfg config.Config, logger *slog.Logger, wake <-chan struct{}) {
 	logger = logger.With("worker_id", cfg.WorkerID)
 	cleanup, stopCleanup := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopCleanup()
@@ -38,9 +44,22 @@ func Run(ctx context.Context, store Store, executor Executor, cfg config.Config,
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	var delay time.Duration
+	var listen <-chan struct{}
+	var nextPoll, nextHint time.Time
+	var notified bool
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
+		case _, ok := <-listen:
+			listen = nil
+			if !ok {
+				wake = nil
+				continue
+			}
+			// The first hint wakes immediately. After an empty hint scan, pace
+			// subsequent hints without pushing the fallback deadline back.
+			notified = true
+			timer.Reset(min(time.Until(nextPoll), max(0, time.Until(nextHint))))
 		case <-finished:
 			if active == cfg.WorkerConcurrency {
 				timer.Reset(0)
@@ -50,16 +69,31 @@ func Run(ctx context.Context, store Store, executor Executor, cfg config.Config,
 			if ctx.Err() != nil {
 				break
 			}
+			listen = nil
+			// A scan covers any pending hint, including one received while full.
+			select {
+			case <-wake:
+			default:
+			}
 			free := cfg.WorkerConcurrency - active
 			start := time.Now()
 			claims, err := store.Claim(ctx, cfg.WorkerID, min(100, free), cfg.LeaseDuration)
 			if err != nil {
+				notified = false
 				delay = backoff(delay)
 				logger.Warn("claim failed", "next_poll", delay, "outcome", "unconfirmed")
 				timer.Reset(delay)
 				continue
 			}
 			delay = 0
+			now := time.Now()
+			if !notified || !now.Before(nextPoll) {
+				nextPoll = now.Add(cfg.PollInterval)
+			}
+			if notified && len(claims) == 0 {
+				nextHint = now.Add(100 * time.Millisecond)
+			}
+			notified = false
 			for _, claim := range claims {
 				active++
 				go func() {
@@ -68,7 +102,8 @@ func Run(ctx context.Context, store Store, executor Executor, cfg config.Config,
 				}()
 			}
 			if active < cfg.WorkerConcurrency {
-				timer.Reset(cfg.PollInterval)
+				listen = wake
+				timer.Reset(time.Until(nextPoll))
 			}
 		}
 	}

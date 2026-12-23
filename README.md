@@ -7,7 +7,8 @@ in their own HTTP handlers.
 
 ## Status
 
-CP-06 adds concurrent HTTP execution. Three independent Go processes use
+CP-07 adds [optional Redis wakeups](#redis-availability-notifications) to
+concurrent HTTP execution. Three independent Go processes use
 PostgreSQL 17 as the source of truth. The API accepts and manages jobs and
 [recurring schedules](docs/api.md#recurring-schedules). The scheduler promotes
 delayed jobs and materializes due occurrences. Workers [claim jobs](#atomic-job-claiming),
@@ -108,6 +109,9 @@ DB_MAX_CONNS=10
 DB_STARTUP_TIMEOUT=15s
 DATABASE_URL=postgres://chronomesh:chronomesh_dev@127.0.0.1:5433/chronomesh?sslmode=disable
 REDIS_URL=redis://127.0.0.1:6380/0
+REDIS_NOTIFICATIONS_ENABLED=true
+REDIS_NOTIFICATION_CHANNEL=chronomesh:v1:jobs:available
+REDIS_OPERATION_TIMEOUT=500ms
 # Optional WORKER_ID and WORKER_ALLOWLIST are unset by default.
 WORKER_CONCURRENCY=4
 POLL_INTERVAL=1s
@@ -180,6 +184,92 @@ and job creation. No new job can materialize after disable commits. Previous
 jobs remain independent. Uniqueness here covers persisted occurrences only.
 External handlers must eventually tolerate duplicate execution.
 
+## Redis availability notifications
+
+Redis 7 Pub/Sub shortens the wait for a worker's next PostgreSQL scan.
+PostgreSQL alone decides eligibility, ownership and completion. Neither API
+startup nor readiness requires Redis. Notifications default to enabled and
+use the same settings in the API, scheduler and every worker.
+
+| Setting | Default | Accepted values |
+| --- | --- | --- |
+| `REDIS_URL` | `redis://127.0.0.1:6380/0` | A Redis or TLS Redis URL (`redis` or `rediss`) with optional credentials, port and database number. URL query overrides are disabled. |
+| `REDIS_NOTIFICATIONS_ENABLED` | `true` | `true` or `false` |
+| `REDIS_NOTIFICATION_CHANNEL` | `chronomesh:v1:jobs:available` | 1–128 ASCII letters, digits, dots, underscores, colons or hyphens |
+| `REDIS_OPERATION_TIMEOUT` | `500ms` | 10ms–5s for publication and subscription setup |
+| `POLL_INTERVAL` | `1s` | 1ms–1h between fallback scans |
+
+Use different channel names for different environments. [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/)
+broadcasts across Redis database numbers. Protect access to the channel.
+The only accepted message is the exact constant below.
+
+```json
+{"version":1,"type":"jobs_available"}
+```
+
+- **API** publishes after PostgreSQL commits a new pending job. Future jobs,
+  idempotent replays, cancellations and failed submissions produce no hint.
+- **Scheduler** publishes once per pass when a delayed batch commits or a
+  recurring transaction creates a job. Other independent failures in that
+  pass leave these committed jobs eligible. Verifying an existing occurrence
+  does not count as creating one.
+- **Publishers** use a bounded synchronous call after commit. This adds up to
+  the configured operation budget to the API response or scheduler pass.
+  One retry for a transient Redis error shares that budget. Publication
+  failures leave database state, HTTP responses and future scheduling intact.
+- **Workers** start scanning without waiting for Redis. Each worker subscribes
+  independently. The subscription acknowledgement triggers a catch-up scan
+  on connection and reconnection. Failures use cancellable reconnect delays
+  starting at 250ms and doubling up to 10s. Acknowledgement resets the delay.
+  After 30s of silence the subscriber checks its Redis connection. Shutdown
+  closes the subscription and stops reconnection while active HTTP work drains.
+
+A hint can cover any number of jobs. Each worker retains at most one wakeup.
+While full it waits for capacity. During PostgreSQL failure backoff, notifications
+cannot accelerate queries. The first hint can wake an idle worker immediately.
+After an empty hint scan, further hints are paced at 100ms without postponing
+the next fallback poll. Duplicate broadcasts still compete through
+`FOR UPDATE SKIP LOCKED`. Large worker fleets can produce a thundering herd
+of empty scans. Targeted delivery is deferred.
+
+Pub/Sub is ephemeral. Disconnected workers miss messages, and a process can
+exit between the PostgreSQL commit and publication. There is no cross-system
+transaction, durable outbox or execution acknowledgement. Polling continues
+even with a healthy subscription. Without notifications, the normal extra
+discovery wait can approach one `POLL_INTERVAL`, excluding scheduler delays,
+occupied slots, database time and outages. Longer intervals reduce idle
+queries but increase this fallback wait. Redis outages never trigger HTTP
+retries, lease renewal or expired-job recovery.
+
+### Local verification with PowerShell
+
+For an isolated run, set these overrides in **each** process terminal before
+the [local startup commands](#run-locally). Keep the same PostgreSQL settings
+and the worker's exact test receiver allowlist.
+
+```powershell
+$env:REDIS_NOTIFICATIONS_ENABLED = 'true'
+$env:REDIS_NOTIFICATION_CHANNEL = 'chronomesh:local:cp07'
+$env:POLL_INTERVAL = '10s'
+```
+
+Wait for the worker's `Redis subscription ready` log and initial scan. Run
+the [controlled submission](#controlled-local-execution) and inspect its
+attempt. To observe broadcasts in another terminal with the bundled Redis,
+run `docker compose exec redis redis-cli SUBSCRIBE chronomesh:local:cp07`.
+Use Ctrl+C to stop the observer.
+
+To use polling alone, set the following before restarting each process.
+No Redis clients or subscriptions are created in this mode.
+
+```powershell
+$env:REDIS_NOTIFICATIONS_ENABLED = 'false'
+```
+
+For a synchronized latency comparison with the same fallback interval, run
+`go test -v -count=1 -run '^TestPostgresRedisLatency$' ./internal/api`
+inside the [isolated test session](#isolated-postgresql-and-redis-tests-powershell).
+
 ## Worker execution
 
 Each `go run ./cmd/worker` process has one dispatcher and shares a PostgreSQL
@@ -187,7 +277,8 @@ pool and an HTTP client across its slots. Processes can start independently.
 The dispatcher polls immediately, requests at most one job per free slot and
 dispatches each committed claim directly. A slot stays occupied through result
 persistence. No local backlog accumulates. A full worker pauses polling until
-a slot opens. Empty or partial batches wait for the normal interval. Claim
+a slot opens. After empty or partial batches it waits for a notification
+or the fallback interval. Claim
 errors delay the next poll by 1, 2, 4, 8, 16 and then 30 seconds. A successful
 poll resets that delay. A new poll never assumes a previous commit rolled back.
 
@@ -444,15 +535,13 @@ update is exposed.
 
 ## Planned V1 architecture
 
-- Redis will provide optional
-  wake-ups. Polling PostgreSQL will cover missed notifications.
 - Workers will renew leases via heartbeats. A recovery service will reclaim
   abandoned jobs. Claim tokens will prevent stale workers from updating state.
 - Execution will target at-least-once delivery within retry limits. HTTP
   handlers must tolerate duplicates even with idempotent submission. Plans
   include backoff with jitter and dead-letter replay.
-- The current stack uses Go's net/http, log/slog, pgx/v5 and robfig/cron/v3.
-  Planned integrations include go-redis/v9 and Prometheus.
+- The current stack uses Go's net/http, log/slog, pgx/v5, robfig/cron/v3
+  and go-redis/v9. Prometheus is planned.
 
 ## Development checks
 
@@ -470,18 +559,24 @@ Formatting should print no paths. Race detection requires cgo and a compatible
 C compiler. GitHub Actions runs formatting, vet, tests, race checks and builds
 on Linux for pushes and pull requests.
 
-### Isolated PostgreSQL tests (PowerShell)
+### Isolated PostgreSQL and Redis tests (PowerShell)
 
-Without `TEST_DATABASE_URL`, `go test ./...` runs the unit tests and skips
-the PostgreSQL suite. CI sets the variable for an isolated PostgreSQL 17
-service. Locally, run the following from the repository root in a fresh
-PowerShell session. Docker assigns a free loopback port. Only the temporary
-container created here is stopped. Its database uses memory-backed storage.
+CI provides PostgreSQL 17 and Redis 7. Without `TEST_DATABASE_URL` the
+PostgreSQL tests skip. Without `TEST_REDIS_URL` the Redis tests skip.
+Combined tests need both. Each Redis test uses a random channel and a local
+TCP relay to interrupt only its own connections. The suite never flushes Redis.
+Run this from the repository root in a fresh PowerShell session. Docker assigns
+free loopback ports and the two temporary containers use memory-backed storage.
 
 ```powershell
 $id = docker run -d --rm --tmpfs /var/lib/postgresql/data -e POSTGRES_USER=chronomesh -e POSTGRES_PASSWORD=localtest -e POSTGRES_DB=chronomesh_test -p 127.0.0.1::5432 postgres:17
 if ($LASTEXITCODE -ne 0) { throw 'Test database startup failed' }
+$redisId = $null
 try {
+    $redisId = docker run -d --rm --tmpfs /data -p 127.0.0.1::6379 redis:7
+    if ($LASTEXITCODE -ne 0) { throw 'Test Redis startup failed' }
+    $redisPort = (docker port $redisId 6379/tcp).Split(':')[-1]
+    $env:TEST_REDIS_URL = "redis://127.0.0.1:$redisPort/0"
     $port = (docker port $id 5432/tcp).Split(':')[-1]
     for ($i = 0; $i -lt 30; $i++) {
         docker exec $id pg_isready -h 127.0.0.1 -U chronomesh -d chronomesh_test
@@ -490,6 +585,10 @@ try {
     }
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL unavailable' }
     $env:TEST_DATABASE_URL = "postgres://chronomesh:localtest@127.0.0.1:$port/chronomesh_test?sslmode=disable"
+    docker exec $redisId redis-cli ping
+    if ($LASTEXITCODE -ne 0) { throw 'Test Redis unavailable' }
+    go test -count=1 -v -run '^TestRedis' ./internal/notify
+    if ($LASTEXITCODE -ne 0) { throw 'Redis tests failed' }
     go test -count=1 -v -run '^TestPostgres' ./internal/postgres ./internal/api ./cmd/scheduler ./cmd/worker
     if ($LASTEXITCODE -ne 0) { throw 'Integration tests failed' }
     go test -count=10 -run '^TestPostgres(Concurrency|Idempotency)$' ./internal/api
@@ -500,9 +599,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Claim concurrency tests failed' }
     go test -count=10 -run '^(TestPostgresWorkerEndToEnd|TestPostgresComplete.*|TestPool.*)$' ./internal/api ./internal/postgres ./internal/worker
     if ($LASTEXITCODE -ne 0) { throw 'Worker tests failed' }
+    go test -count=10 -run '^(TestRedis.*|TestWorkerWakeups|TestWorkerFallback|TestPostgresRedisWorkers)$' ./internal/notify ./internal/worker ./internal/api
+    if ($LASTEXITCODE -ne 0) { throw 'Notification tests failed' }
     go test -count=1 ./...
 } finally {
     Remove-Item Env:TEST_DATABASE_URL -ErrorAction SilentlyContinue
+    Remove-Item Env:TEST_REDIS_URL -ErrorAction SilentlyContinue
+    if ($redisId) { docker stop $redisId }
     docker stop $id
 }
 ```

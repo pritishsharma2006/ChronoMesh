@@ -12,6 +12,7 @@ import (
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
 	"github.com/pritishsharma2006/ChronoMesh/internal/job"
+	"github.com/pritishsharma2006/ChronoMesh/internal/notify"
 	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
 	"github.com/pritishsharma2006/ChronoMesh/internal/worker"
 )
@@ -68,7 +69,12 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	executor := worker.NewHTTPExecutor(cfg.WorkerConcurrency, cfg.WorkerAllowlist)
 	defer executor.Close()
+	subscription, err := notify.Subscribe(ctx, cfg, logger.With("component", "worker"))
+	if err != nil {
+		return err
+	}
+	defer subscription.Close()
 	logger.Info("worker started", "worker_id", cfg.WorkerID, "concurrency", cfg.WorkerConcurrency, "poll_interval", cfg.PollInterval)
-	worker.Run(ctx, postgres.NewJobs(pool), executor, cfg, logger)
+	worker.RunWithWakeups(ctx, postgres.NewJobs(pool), executor, cfg, logger, subscription.Wakeups())
 	return nil
 }

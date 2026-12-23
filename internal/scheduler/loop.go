@@ -21,6 +21,10 @@ type Store interface {
 // Run starts immediately. Waiting after each pass prevents overlapping work
 // and leaves a pause even if a slow database exceeds the polling interval.
 func Run(ctx context.Context, store Store, cfg config.Config, log *slog.Logger) {
+	RunWithPublisher(ctx, store, cfg, log, nil)
+}
+
+func RunWithPublisher(ctx context.Context, store Store, cfg config.Config, log *slog.Logger, publish func(context.Context)) {
 	delay := time.Duration(0)
 	timer := time.NewTimer(0)
 	defer timer.Stop()
@@ -45,6 +49,12 @@ func Run(ctx context.Context, store Store, cfg config.Config, log *slog.Logger) 
 		stop()
 		if ctx.Err() != nil {
 			return
+		}
+
+		// Created counts individually committed occurrences even when a
+		// later occurrence failed. Promotion commits the entire batch.
+		if publish != nil && ((promoteErr == nil && promoted > 0) || result.Created > 0) {
+			publish(ctx)
 		}
 
 		level := slog.LevelDebug

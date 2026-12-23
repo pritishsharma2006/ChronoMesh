@@ -164,6 +164,22 @@ The original row is preserved. Retrying with the same key is useful if a
 connection drops before the client receives the response. This guarantee
 covers submission only.
 
+## Availability notifications
+
+After a new pending submission commits, the API makes a synchronous,
+best-effort [Redis publication](../README.md#redis-availability-notifications)
+when enabled. This can add up to `REDIS_OPERATION_TIMEOUT` (default 500ms)
+to the response. A failed publish still returns the committed job with
+HTTP 201. Idempotent replays and scheduled submissions do not publish.
+The scheduler signals after it makes delayed or recurring work available.
+
+The signal contains only a version and event type. Multiple workers can wake
+from it. A missing or duplicated message never assigns ownership. Workers
+also poll PostgreSQL, normally every second. Neither health endpoint checks
+Redis. Submission, cancellation and attempt history contracts are unchanged.
+Notification settings belong to process configuration and cannot be set
+by API callers.
+
 ## Execution results
 
 Workers send the persisted JSONB payload as JSON with
