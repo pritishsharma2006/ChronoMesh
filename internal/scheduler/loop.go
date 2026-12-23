@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -13,7 +14,27 @@ type Result struct {
 	FirstDisabledID             string
 }
 
+type RecoveryResult struct {
+	Recovered, Pending, DeadLetter, Abandoned int
+}
+
+var ErrInconsistent = errors.New("inconsistent expired ownership")
+
+func recoveryFailure(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, ErrInconsistent):
+		return "inconsistent"
+	default:
+		return "unconfirmed"
+	}
+}
+
 type Store interface {
+	RecoverExpiredJobs(context.Context, int) (RecoveryResult, error)
 	PromoteDue(context.Context, int) (int64, error)
 	MaterializeDue(context.Context, int) (Result, error)
 }
@@ -51,20 +72,29 @@ func RunWithPublisher(ctx context.Context, store Store, cfg config.Config, log *
 			return
 		}
 
+		recoveryStart := time.Now()
+		recovery, stop := context.WithTimeout(ctx, cfg.SchedulerOperationTimeout)
+		counts, recoveryErr := store.RecoverExpiredJobs(recovery, cfg.RecoveryBatchSize)
+		stop()
+		recoveryDuration := time.Since(recoveryStart)
+		if ctx.Err() != nil {
+			return
+		}
+
 		// Created counts individually committed occurrences even when a
-		// later occurrence failed. Promotion commits the entire batch.
-		if publish != nil && ((promoteErr == nil && promoted > 0) || result.Created > 0) {
+		// later occurrence failed. Promotion and recovery each commit a batch.
+		if publish != nil && ((promoteErr == nil && promoted > 0) || result.Created > 0 || (recoveryErr == nil && counts.Pending > 0)) {
 			publish(ctx)
 		}
 
 		level := slog.LevelDebug
-		if promoted > 0 || result.Created+result.Existing > 0 {
+		if counts.Recovered > 0 || promoted > 0 || result.Created+result.Existing > 0 {
 			level = slog.LevelInfo
 		}
 		if result.Disabled > 0 {
 			level = slog.LevelWarn
 		}
-		if promoteErr != nil || recurringErr != nil {
+		if promoteErr != nil || recurringErr != nil || recoveryErr != nil {
 			level = slog.LevelError
 			delay = max(cfg.SchedulerPollInterval, min(30*time.Second, max(time.Second, 2*delay)))
 		} else {
@@ -73,6 +103,8 @@ func RunWithPublisher(ctx context.Context, store Store, cfg config.Config, log *
 		log.Log(ctx, level, "scheduler pass", "promoted", promoted, "created", result.Created,
 			"existing", result.Existing, "invalid_disabled", result.Disabled, "first_disabled_id", result.FirstDisabledID,
 			"promotion_failed", promoteErr != nil, "materialization_failed", recurringErr != nil,
+			"recovered", counts.Recovered, "returned_pending", counts.Pending, "dead_letter", counts.DeadLetter,
+			"abandoned", counts.Abandoned, "recovery_duration", recoveryDuration, "recovery_failure", recoveryFailure(recoveryErr),
 			"duration", time.Since(start), "next_poll", delay)
 		timer.Reset(delay)
 	}

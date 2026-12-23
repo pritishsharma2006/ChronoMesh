@@ -1,7 +1,7 @@
 # ChronoMesh job and schedule API
 
 The API manages jobs and recurring schedules. A separate scheduler
-promotes delayed jobs and creates pending jobs for due occurrences.
+promotes delayed jobs, creates pending jobs for due occurrences and recovers expired leases.
 The [worker process](../README.md#worker-execution) claims and executes
 pending tasks. Claiming and completion are internal. A committed claim
 appears as a running job and running attempt. Cancellation then returns
@@ -194,15 +194,34 @@ key. No ownership secrets, custom headers or stored credentials are sent.
 | HTTP 200–299 with a successful bounded read | succeeded | succeeded |
 | Redirect, other HTTP status, policy rejection, transport error, read failure, timeout or interruption | dead_letter | failed |
 
-Workers neither follow redirects nor retry requests. In CP-06 a failure is
+Workers neither follow redirects nor retry requests. A confirmed failure is
 terminal even when `max_attempts` has capacity. CP-10 will add retry-aware
 transitions. The persisted timeout (default five minutes) remains absolute.
 [Worker heartbeats](../README.md#deadlines-results-and-shutdown) renew a
 running attempt's PostgreSQL lease (default 30 seconds) without changing
 its number, start time or timeout. Redis connectivity is irrelevant to renewal.
 Expired ownership cannot be revived. Losing ownership cancels local execution
-and may leave an unresolved running attempt until CP-09. Cancellation cannot
+and may leave an unresolved running attempt until scheduler recovery. Cancellation cannot
 undo remote side effects. No heartbeat endpoint or ownership secrets are exposed.
+
+### Expired leases and abandoned attempts
+
+After [automatic recovery](../README.md#automatic-crash-recovery), the
+original job ID remains valid for `GET /api/v1/jobs/{id}`. The scheduler
+records `last_error=lease_expired` and preserves the attempt count. With
+attempts left, the job becomes `pending` immediately and can be claimed
+again before a client observes it. At the limit it becomes `dead_letter`.
+The existing list status filters reflect each committed state.
+
+The attempt history shows `abandoned` with a completion time,
+`error_details=lease_expired` and null HTTP status and response excerpt.
+The next claim appends a higher attempt number. Pagination remains ascending.
+Internal tokens and submission identity remain private. An abandoned request
+may already have succeeded remotely. Deduplicate repeated deliveries with
+the stable `X-ChronoMesh-Job-ID` header. Redis loss may delay discovery but
+cannot undo recovery.
+
+### Execution results
 
 Inspect `GET /api/v1/jobs/{id}/attempts` for `http_status` (null before a
 valid response), `response_excerpt` and `error_details`. The worker reads
@@ -218,7 +237,7 @@ category on failure and clears on success.
 The terminal job and attempt commit together only if the running ownership
 and lease are still valid. An interrupted request may already have affected
 the receiver. Lost ownership or uncertain persistence may leave a running
-job until future recovery. Stable headers and database checks cannot ensure
+job until the scheduler recovers it. Stable headers and database checks cannot ensure
 exactly-once external effects.
 
 ## Lists and cancellation

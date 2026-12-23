@@ -29,7 +29,7 @@ func TestPostgresSchedulerLifecycle(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
 	defer stop()
 	cfg := config.Config{DatabaseURL: testdb.Isolated(t, ctx), DBMaxConns: 1, DBStartupTimeout: 5 * time.Second,
-		SchedulerBatchSize: 1, SchedulerPollInterval: time.Hour, SchedulerOperationTimeout: 2 * time.Second}
+		SchedulerBatchSize: 1, RecoveryBatchSize: 1, SchedulerPollInterval: time.Hour, SchedulerOperationTimeout: 2 * time.Second}
 	observer, err := postgres.Open(ctx, cfg.DatabaseURL, 1)
 	if err != nil {
 		t.Fatal(err)

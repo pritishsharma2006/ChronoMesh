@@ -17,7 +17,7 @@ func (e env) lookup(k string) (string, bool) { v, ok := e[k]; return v, ok }
 func TestValid(t *testing.T) {
 	defaults := Config{
 		RedisNotificationsEnabled: true, RedisNotificationChannel: "chronomesh:v1:jobs:available", RedisOperationTimeout: 500 * time.Millisecond,
-		SchedulerBatchSize: 100, SchedulerPollInterval: time.Second, SchedulerOperationTimeout: 10 * time.Second,
+		SchedulerBatchSize: 100, RecoveryBatchSize: 100, SchedulerPollInterval: time.Second, SchedulerOperationTimeout: 10 * time.Second,
 		DBMaxConns: 10, DBStartupTimeout: 15 * time.Second,
 		AppEnv: "development", HTTPAddr: "127.0.0.1:8080", LogLevel: slog.LevelInfo,
 		DatabaseURL: "postgres://chronomesh:chronomesh_dev@127.0.0.1:5433/chronomesh?sslmode=disable",
@@ -27,7 +27,7 @@ func TestValid(t *testing.T) {
 	}
 	custom := Config{
 		RedisNotificationChannel: "test_1:queue.v1", RedisOperationTimeout: 10 * time.Millisecond,
-		SchedulerBatchSize: 1000, SchedulerPollInterval: 10 * time.Millisecond, SchedulerOperationTimeout: 5 * time.Minute,
+		SchedulerBatchSize: 1000, RecoveryBatchSize: 1, SchedulerPollInterval: 10 * time.Millisecond, SchedulerOperationTimeout: 5 * time.Minute,
 		DBMaxConns: 1, DBStartupTimeout: time.Minute,
 		AppEnv: "test", HTTPAddr: "[::1]:65535", LogLevel: slog.LevelDebug,
 		DatabaseURL: "postgresql://user:p%40ss@[::1]/db", RedisURL: "rediss://cache/2",
@@ -41,7 +41,7 @@ func TestValid(t *testing.T) {
 		want   Config
 	}{
 		{"defaults", nil, defaults},
-		{"overrides", env{"SCHEDULER_BATCH_SIZE": "1000", "SCHEDULER_POLL_INTERVAL": "10ms", "SCHEDULER_OPERATION_TIMEOUT": "5m", "DB_MAX_CONNS": "1", "DB_STARTUP_TIMEOUT": "1m", "APP_ENV": "test", "HTTP_ADDR": "[::1]:65535", "LOG_LEVEL": "DEBUG",
+		{"overrides", env{"RECOVERY_BATCH_SIZE": "1", "SCHEDULER_BATCH_SIZE": "1000", "SCHEDULER_POLL_INTERVAL": "10ms", "SCHEDULER_OPERATION_TIMEOUT": "5m", "DB_MAX_CONNS": "1", "DB_STARTUP_TIMEOUT": "1m", "APP_ENV": "test", "HTTP_ADDR": "[::1]:65535", "LOG_LEVEL": "DEBUG",
 			"DATABASE_URL": custom.DatabaseURL, "REDIS_URL": custom.RedisURL, "REDIS_NOTIFICATIONS_ENABLED": "false", "REDIS_NOTIFICATION_CHANNEL": "test_1:queue.v1", "REDIS_OPERATION_TIMEOUT": "10ms", "WORKER_CONCURRENCY": "1", "WORKER_ID": "worker-1", "WORKER_ALLOWLIST": "127.0.0.1:8000, [::1]:8080",
 			"POLL_INTERVAL": "1ms", "LEASE_DURATION": "103ms", "HEARTBEAT_OPERATION_TIMEOUT": "1ms", "HEARTBEAT_INTERVAL": "1ms", "JOB_TIMEOUT": "1m30s", "SHUTDOWN_TIMEOUT": "60s"}, custom},
 	} {
@@ -62,6 +62,7 @@ func TestValid(t *testing.T) {
 
 func TestInvalid(t *testing.T) {
 	cases := map[string][]string{
+		"RECOVERY_BATCH_SIZE":         {"", "0", "-1", "1001", "x"},
 		"SCHEDULER_BATCH_SIZE":        {"", "0", "-1", "1001", "x"},
 		"SCHEDULER_POLL_INTERVAL":     {"1ms", "1h1s"},
 		"SCHEDULER_OPERATION_TIMEOUT": {"9ms", "5m1s"},

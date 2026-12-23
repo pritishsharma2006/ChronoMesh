@@ -166,6 +166,7 @@ func TestPostgresRedisWorkers(t *testing.T) {
 	execSQL(t, p, "UPDATE jobs SET scheduled_at=now()-interval '1 second' WHERE id=$1", delayed)
 	execSQL(t, p, "UPDATE recurring_schedules SET next_run_at=now()-interval '1 second' WHERE id=$1", schedule.ID)
 	cfg.SchedulerBatchSize = 10
+	cfg.RecoveryBatchSize = 10
 	cfg.SchedulerPollInterval = time.Hour
 	cfg.SchedulerOperationTimeout = time.Second
 	pass, stop := context.WithTimeout(t.Context(), 2*time.Second)

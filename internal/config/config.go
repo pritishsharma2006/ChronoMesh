@@ -18,6 +18,7 @@ import (
 type Config struct {
 	SchedulerPollInterval     time.Duration
 	SchedulerBatchSize        int
+	RecoveryBatchSize         int
 	SchedulerOperationTimeout time.Duration
 	DBMaxConns                int32
 	DBStartupTimeout          time.Duration
@@ -101,6 +102,10 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	c.SchedulerBatchSize, err = strconv.Atoi(get("SCHEDULER_BATCH_SIZE", "100"))
 	if err != nil || c.SchedulerBatchSize < 1 || c.SchedulerBatchSize > 1000 {
 		return Config{}, fmt.Errorf("SCHEDULER_BATCH_SIZE must be between 1 and 1000")
+	}
+	c.RecoveryBatchSize, err = strconv.Atoi(get("RECOVERY_BATCH_SIZE", "100"))
+	if err != nil || c.RecoveryBatchSize < 1 || c.RecoveryBatchSize > 1000 {
+		return Config{}, fmt.Errorf("RECOVERY_BATCH_SIZE must be between 1 and 1000")
 	}
 	c.WorkerConcurrency, err = strconv.Atoi(get("WORKER_CONCURRENCY", "4"))
 	if err != nil || c.WorkerConcurrency < 1 || c.WorkerConcurrency > 100 {

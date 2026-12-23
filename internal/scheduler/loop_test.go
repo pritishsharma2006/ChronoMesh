@@ -11,7 +11,15 @@ import (
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
 )
 
+func (f fake) RecoverExpiredJobs(ctx context.Context, n int) (RecoveryResult, error) {
+	if f.recovery == nil {
+		return RecoveryResult{}, nil
+	}
+	return f.recovery(ctx, n)
+}
+
 type fake struct {
+	recovery    func(context.Context, int) (RecoveryResult, error)
 	promote     func(context.Context, int) (int64, error)
 	materialize func(context.Context, int) (Result, error)
 }

@@ -7,18 +7,17 @@ in their own HTTP handlers.
 
 ## Status
 
-CP-08 adds renewable job leases to concurrent HTTP execution with
+CP-09 adds automatic recovery of expired worker leases with
 [optional Redis wakeups](#redis-availability-notifications). Three independent Go processes use
 PostgreSQL 17 as the source of truth. The API accepts and manages jobs and
 [recurring schedules](docs/api.md#recurring-schedules). The scheduler promotes
-delayed jobs and materializes due occurrences. Workers [claim jobs](#atomic-job-claiming),
+delayed jobs, materializes due occurrences and recovers expired attempts. Workers [claim jobs](#atomic-job-claiming),
 execute requests and persist outcomes. All three validate configuration, run
 migrations and log JSON. Redis is optional.
 
 **Use only with trusted submitters.** The API has no authentication or
 authorization. Keep it isolated. Adding a worker enables outbound HTTP for
-existing pending jobs as well as new submissions. Automatic retries and expired-lease
-recovery are deferred.
+existing pending jobs as well as new submissions. Ordinary HTTP failures remain terminal until CP-10.
 
 ## Run locally
 
@@ -117,6 +116,7 @@ WORKER_CONCURRENCY=4
 POLL_INTERVAL=1s
 SCHEDULER_POLL_INTERVAL=1s
 SCHEDULER_BATCH_SIZE=100
+RECOVERY_BATCH_SIZE=100
 SCHEDULER_OPERATION_TIMEOUT=10s
 LEASE_DURATION=30s
 HEARTBEAT_INTERVAL=10s
@@ -144,6 +144,7 @@ listening if PostgreSQL or migrations fail.
 | --- | --- | --- |
 | `SCHEDULER_POLL_INTERVAL` | 1s | 10ms through 1h between passes |
 | `SCHEDULER_BATCH_SIZE` | 100 | 1–1000 delayed jobs and independently up to that many schedules per pass |
+| `RECOVERY_BATCH_SIZE` | 100 | 1–1000 expired attempts per scheduler pass |
 | `SCHEDULER_OPERATION_TIMEOUT` | 10s | 10ms through 5m for each phase, including its whole batch |
 
 The scheduler runs once on startup and waits between completed passes.
@@ -155,7 +156,7 @@ delays up to 30 seconds or the configured poll interval if longer. Restarting
 continues from PostgreSQL without any in-memory schedule recovery.
 
 - **Immediate jobs** start pending with database-generated eligibility time.
-  The scheduler leaves them alone.
+  Workers may claim them immediately.
 - **Delayed jobs** remain scheduled until PostgreSQL time reaches
   `scheduled_at`. A bounded update uses row locks with `SKIP LOCKED`, ordered
   by due time and UUID. It preserves the original time and leaves cancelled
@@ -210,8 +211,8 @@ The only accepted message is the exact constant below.
 
 - **API** publishes after PostgreSQL commits a new pending job. Future jobs,
   idempotent replays, cancellations and failed submissions produce no hint.
-- **Scheduler** publishes once per pass when a delayed batch commits or a
-  recurring transaction creates a job. Other independent failures in that
+- **Scheduler** publishes once per pass if promotion, recurring creation or
+  recovery commits at least one pending job. Other independent failures in that
   pass leave these committed jobs eligible. Verifying an existing occurrence
   does not count as creating one.
 - **Publishers** use a bounded synchronous call after commit. This adds up to
@@ -355,10 +356,10 @@ Confirmed loss cancels HTTP and suppresses stale completion. An unavailable
 database, timeout or uncertain commit grants no additional time. One retry
 is allowed if its delay and full operation budget fit before the confirmed
 cutoff. The delay is one quarter interval clamped to 50ms–1s. Otherwise
-execution stops at that cutoff. HTTP is never replayed. Once HTTP finishes,
+execution stops at that cutoff. The worker does not resend that attempt. Once HTTP finishes,
 the worker cancels and joins any renewal before completing once within the
 remaining confirmed lease and shutdown budgets. An unresolved job may stay
-running until CP-09. A token cannot fence effects at an external service.
+running until the scheduler recovers it. A token cannot fence effects at an external service.
 Keep using the stable job ID to deduplicate downstream requests.
 
 At full load each process has at most one in-flight renewal per slot. Defaults
@@ -414,20 +415,88 @@ The count and original submission and occurrence identities stay unchanged.
 An attempt update failure or unexpected row count rolls back the transaction.
 
 Success records `succeeded` and clears the job error. **Until CP-10 every
-failure goes directly to `dead_letter` with a `failed` attempt**, even when
+confirmed execution failure goes directly to `dead_letter` with a `failed` attempt**, even when
 attempts remain. There is no retry scheduling. A completion error is logged
 without replaying the HTTP operation. A lost commit acknowledgement can mean
 the result was stored. Otherwise the job may stay running past lease expiry
-until CP-09 recovery.
+until a scheduler recovers it.
 
 Ctrl+C or SIGTERM stops polling. Already active requests can drain. A claim
 returned during shutdown that has not started is finalized as interrupted
 when ownership permits. The final fifth of the shutdown window (at most two
 seconds) is reserved for persistence after cancelling unfinished requests.
-Completion uses a separate context bounded by ten seconds and the cleanup
+Completion is bounded by ten seconds, confirmed ownership and the cleanup
 deadline. The process waits for slots to exit before closing resources.
 Cancelling a request cannot undo an external effect. Downstream handlers
 should deduplicate using the stable job ID. No exactly-once guarantee applies.
+
+## Automatic crash recovery
+
+On startup and after every polling delay, each scheduler promotes delayed jobs,
+materializes due schedules and runs one recovery batch. Each phase receives
+a fresh `SCHEDULER_OPERATION_TIMEOUT` (default 10s). A phase failure still
+allows the others to run before the existing scheduler backoff. Recovery
+works with every worker offline. Restarting a scheduler resumes from the
+committed PostgreSQL state.
+
+[RecoverExpiredJobs](internal/postgres/recovery.go) selects up to
+`RECOVERY_BATCH_SIZE` expired running jobs in lease expiry and UUID order.
+The `jobs_expiring` index supports this scan. Independent schedulers lock the
+job and matching current attempt with `FOR UPDATE SKIP LOCKED`. Like
+renewal and completion, recovery checks the worker, token and attempt number.
+After locking, it rechecks expiry against a fresh PostgreSQL
+`clock_timestamp()`. An unexpired renewal or completed job stays intact.
+
+One transaction marks each selected attempt `abandoned` with
+`error_details=lease_expired`, preserving its worker, start, ID, number and
+private token. The job loses its current ownership, records the same reason
+in `last_error` and keeps its original ID, eligibility time, submission
+identity, recurring occurrence and attempt count.
+
+| Budget at expiry | Job after commit |
+| --- | --- |
+| `attempt_count < max_attempts` | Immediately claimable as `pending`. The next claim increments the count and creates a new attempt and token. |
+| `attempt_count >= max_attempts` | Terminal `dead_letter` with the abandonment timestamp, including when the limit is one. |
+
+Both updates must affect the entire locked batch. A mismatch rolls it back.
+Missing, conflicting or mismatched attempts are excluded so valid rows can
+progress. When no valid batch is available the scheduler checks for corrupt
+ownership and reports `inconsistent` with normal failure backoff. Operators
+must investigate these rows. Recovery never fabricates history. An uncertain
+commit produces no recovery hint. Later passes inspect durable state again,
+and workers can poll for pending work even if Redis is down.
+
+After the last heartbeat (normally every 10s), a lease usually has up to
+`LEASE_DURATION` (30s) left. The scheduler waits `SCHEDULER_POLL_INTERVAL`
+(1s) **between** passes. Phase durations, skipped locks, outages, backoff,
+batch backlog and worker availability add latency. These settings give no
+fixed recovery deadline. Larger batches can drain a backlog faster while
+holding more locks per transaction.
+
+**HTTP delivery is at least once within the attempt budget.** Abandonment
+means the outcome is unknown. A crash can happen before sending, in flight,
+after a side effect or after a response but before completion commits.
+The next attempt may repeat the request. A stale worker cannot renew or
+complete a replacement attempt. Its remote handler may still run. Use
+`X-ChronoMesh-Job-ID` as a downstream idempotency key and record it atomically
+with the effect where possible. A confirmed HTTP failure still goes directly
+to dead letter. CP-10 will address ordinary retries.
+
+### Demonstrate a crash in PowerShell
+
+From the repository root on Windows with Go, PowerShell 7 and Docker running,
+launch the [isolated demo](docs/recovery-demo.ps1) in a new shell process.
+
+```powershell
+pwsh -NoProfile -File ./docs/recovery-demo.ps1
+```
+
+It builds temporary binaries and starts fresh PostgreSQL and Redis containers
+on dynamic loopback ports. The local receiver observes the first request,
+then the script kills only worker A before responding. Worker B waits for
+scheduler recovery and receives the same job ID. Expect two requests and
+ordered history showing `abandoned` then `succeeded`. The script removes its
+own containers and binaries on exit.
 
 ## Atomic job claiming
 
@@ -459,7 +528,7 @@ Higher priorities win, then earlier eligibility, earlier creation and finally
 UUID. This order applies only to visible, unlocked, eligible jobs. Concurrent
 workers have no global FIFO or priority guarantee. Sustained high-priority
 traffic can starve lower priorities. All running jobs remain ineligible,
-including those with expired leases.
+including those with expired leases. Only scheduler recovery can return them to pending.
 
 ### Ownership and failure handling
 
@@ -488,10 +557,9 @@ ownership credentials with no monotonic fencing order.
 
 A connection loss during commit can leave the outcome unknown. The caller
 receives an error and no claims. The repository never automatically retries.
-A committed but unacknowledged claim can remain running until lease recovery
-exists. Exclusive current database ownership and unique persisted attempts
+A committed but unacknowledged claim can remain running until scheduler recovery. Exclusive current database ownership and unique persisted attempts
 do not guarantee exactly-once HTTP effects. A stale worker could still send
-a request. Future at-least-once execution requires idempotent handlers.
+a request. At-least-once execution requires idempotent handlers.
 
 ## Local infrastructure
 
@@ -593,7 +661,7 @@ into and out of retry_wait remain planned.
 | --- | --- |
 | scheduled | pending, cancelled |
 | pending | running, cancelled |
-| running | succeeded, retry_wait, dead_letter |
+| running | succeeded, pending (expired lease), retry_wait (planned), dead_letter |
 | retry_wait | pending, cancelled |
 
 Succeeded, dead_letter and cancelled are terminal. No unrestricted status
@@ -601,11 +669,7 @@ update is exposed.
 
 ## Planned V1 architecture
 
-- A recovery service will reclaim
-  abandoned jobs. Claim tokens will prevent stale workers from updating state.
-- Execution will target at-least-once delivery within retry limits. HTTP
-  handlers must tolerate duplicates even with idempotent submission. Plans
-  include backoff with jitter and dead-letter replay.
+- Future checkpoints add retry backoff with jitter and dead-letter replay.
 - The current stack uses Go's net/http, log/slog, pgx/v5, robfig/cron/v3
   and go-redis/v9. Prometheus is planned.
 
