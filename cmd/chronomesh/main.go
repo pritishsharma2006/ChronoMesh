@@ -15,12 +15,13 @@ import (
 	"github.com/pritishsharma2006/ChronoMesh/internal/api"
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
 	"github.com/pritishsharma2006/ChronoMesh/internal/notify"
+	"github.com/pritishsharma2006/ChronoMesh/internal/observability"
 	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
 )
 
 func main() {
 	cfg, err := config.Load()
-	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel})).With("role", "api")
 	if err != nil {
 		logger.Error("invalid configuration", "error", err)
 		os.Exit(1)
@@ -55,6 +56,12 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	ctx, join, err := observability.Start(ctx, cfg.APIMetricsAddr, pool, cfg.SnapshotInterval, cfg.SnapshotTimeout, cfg.ShutdownTimeout, logger)
+	if err != nil {
+		ln.Close()
+		return err
+	}
+	defer join()
 	logger.Info("listening", "environment", cfg.AppEnv, "address", ln.Addr().String())
 	routes := api.NewWithPublisher(postgres.NewJobs(pool), postgres.NewSchedules(pool), cfg.JobTimeout, logger, publisher.Publish)
 	return serve(ctx, ln, cfg.ShutdownTimeout, pool.Ping, routes)
@@ -80,7 +87,15 @@ func serve(ctx context.Context, ln net.Listener, timeout time.Duration, ping fun
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintln(w, `{"status":"ok"}`)
 	})
-	mux.HandleFunc("GET /readyz", readiness(ping))
+	mux.HandleFunc("GET /readyz", readiness(func(check context.Context) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := ping(check); err != nil {
+			return err
+		}
+		return ctx.Err()
+	}))
 	for _, path := range []string{"/healthz", "/readyz"} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Allow", "GET, HEAD")
@@ -92,12 +107,13 @@ func serve(ctx context.Context, ln net.Listener, timeout time.Duration, ping fun
 	mux.Handle("/api", routes)
 	mux.Handle("/api/", routes)
 	server := &http.Server{
-		Handler:           mux,
+		Handler:           observability.From(ctx).HTTP(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	observability.Ready(ctx)
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ln) }()
 	select {

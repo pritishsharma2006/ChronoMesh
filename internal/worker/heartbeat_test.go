@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/job"
+	"github.com/pritishsharma2006/ChronoMesh/internal/observability"
 	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func TestHeartbeat(t *testing.T) {
@@ -100,7 +102,30 @@ func TestHeartbeat(t *testing.T) {
 					}
 					return job.ExecutionResult{HTTPStatus: 200}
 				})
-				Run(ctx, s, exec, cfg, slog.New(slog.DiscardHandler))
+				m := observability.New(nil)
+				Run(observability.With(ctx, m), s, exec, cfg, slog.New(slog.DiscardHandler))
+				value := testutil.ToFloat64
+				if value(m.Active) != 0 || value(m.Claims) != 1 || value(m.Started) != 1 || value(m.Wakeups.WithLabelValues("poll")) != 1 {
+					t.Fatal("worker accounting")
+				}
+				switch scenario {
+				case "long", "shutdown":
+					if value(m.Renewals.WithLabelValues("success")) != float64(renewals) || value(m.Completions.WithLabelValues("succeeded")) != 1 {
+						t.Fatal("renewal or drain")
+					}
+				case "lost":
+					if value(m.Losses.WithLabelValues("renewal")) != 1 || value(m.Renewals.WithLabelValues("ownership_lost")) != 1 {
+						t.Fatal("missing lease loss")
+					}
+				case "temporary":
+					if value(m.Renewals.WithLabelValues("unavailable")) != 1 {
+						t.Fatal("renewal error")
+					}
+				case "persistence":
+					if value(m.Unconfirmed) != 1 || value(m.Executions.WithLabelValues("success")) != 1 || value(m.Completions.WithLabelValues("succeeded")) != 0 {
+						t.Fatal("ambiguous commit counted")
+					}
+				}
 				if requests != 1 || renewals == 0 || busy {
 					t.Fatal("invalid lifecycle")
 				}

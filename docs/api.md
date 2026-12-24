@@ -1,5 +1,13 @@
 # ChronoMesh job and schedule API
 
+The public server keeps its JSON `/healthz` and PostgreSQL-backed `/readyz`
+probes. Prometheus scrapes a separate listener at `127.0.0.1:9091/metrics`
+by default. The [operations guide](observability.md) covers configuration,
+worker and scheduler probes, and snapshot freshness. Request metrics use route
+templates and status classes. Retrying an equivalent submission or replay
+increments the idempotent outcome only. Use the job and attempt APIs for
+authoritative state after a timeout or restart.
+
 The API manages jobs and recurring schedules. A separate scheduler
 promotes delayed jobs, creates pending jobs for due occurrences and recovers expired leases.
 The [worker process](../README.md#worker-execution) claims and executes

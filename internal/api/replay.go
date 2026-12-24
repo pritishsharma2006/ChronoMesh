@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/job"
+	"github.com/pritishsharma2006/ChronoMesh/internal/observability"
 	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
 )
 
@@ -17,7 +18,10 @@ func (h handler) deadLetters(_ http.ResponseWriter, r *http.Request) (int, any) 
 	if p != nil {
 		return reject(p)
 	}
+	start := time.Now()
 	jobs, more, err := h.store.DeadLetters(r.Context(), o.Limit, o.Offset)
+	metrics := observability.From(r.Context())
+	metrics.DB("deadletters", start, err)
 	if err != nil {
 		return reject(failure(err))
 	}
@@ -29,7 +33,10 @@ func (h handler) deadLetter(_ http.ResponseWriter, r *http.Request) (int, any) {
 	if !postgres.ValidID(id) || r.URL.RawQuery != "" {
 		return reject(invalid("expected a job UUID without query parameters"))
 	}
+	start := time.Now()
 	j, err := h.store.DeadLetter(r.Context(), id)
+	metrics := observability.From(r.Context())
+	metrics.DB("deadletter", start, err)
 	if err != nil {
 		return reject(failure(err))
 	}
@@ -73,6 +80,13 @@ func (h handler) replay(w http.ResponseWriter, r *http.Request) (int, any) {
 	}
 	start := time.Now()
 	j, created, err := h.store.Replay(r.Context(), source, keys[0])
+	metrics := observability.From(r.Context())
+	metrics.DB("replay", start, err)
+	if metrics != nil {
+		if outcome := creationOutcome(created, err); outcome != "" {
+			metrics.Replays.WithLabelValues(outcome).Inc()
+		}
+	}
 	duration := time.Since(start)
 	if err != nil {
 		p := failure(err)

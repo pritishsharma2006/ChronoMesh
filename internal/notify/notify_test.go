@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
+	"github.com/pritishsharma2006/ChronoMesh/internal/observability"
 	"github.com/pritishsharma2006/ChronoMesh/internal/testredis"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -22,6 +24,7 @@ type fakeClient struct {
 func (f fakeClient) Publish(ctx context.Context, ch string, body any) *redis.IntCmd {
 	return redis.NewIntResult(0, f.send(ctx, ch, body))
 }
+
 func (fakeClient) Close() error { return nil }
 
 func TestPublisher(t *testing.T) {
@@ -148,7 +151,9 @@ func TestRedisReconnect(t *testing.T) {
 	l.SetOnline(false)
 	var logs bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&logs, nil))
-	s, err := Subscribe(t.Context(), l.Config, log)
+	m := observability.New(nil)
+	ctx := observability.With(t.Context(), m)
+	s, err := Subscribe(ctx, l.Config, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,20 +163,24 @@ func TestRedisReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	p.Publish(t.Context())
+	p.Publish(ctx)
 	if !p.failed.Load() {
 		t.Fatal("expected publisher outage")
 	}
 	l.SetOnline(true)
 	waitWake(t, s)
-	p.Publish(t.Context())
+	p.Publish(ctx)
 	waitWake(t, s)
 	l.SetOnline(false)
 	l.SetOnline(true)
 	waitWake(t, s)
-	p.Publish(t.Context())
+	p.Publish(ctx)
 	waitWake(t, s)
 	s.Close()
+	value := testutil.ToFloat64
+	if value(m.Published.WithLabelValues("error")) != 1 || value(m.Published.WithLabelValues("success")) != 2 || value(m.Received.WithLabelValues("valid")) != 2 || value(m.Connected) != 0 || value(m.Reconnections) < 1 {
+		t.Fatal("notification accounting")
+	}
 	if !strings.Contains(logs.String(), "re-established") || strings.Contains(logs.String(), l.Config.RedisURL) {
 		t.Fatal("missing or unsafe reconnect logs")
 	}

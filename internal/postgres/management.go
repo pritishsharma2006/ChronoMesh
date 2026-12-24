@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/pritishsharma2006/ChronoMesh/internal/job"
+	"github.com/pritishsharma2006/ChronoMesh/internal/observability"
 )
 
 type Submission struct {
@@ -62,6 +63,9 @@ func (r *Jobs) Cancel(ctx context.Context, id string) (job.Job, error) {
  completed_at=now(),updated_at=now()
  WHERE id=$1 AND status IN ('pending','scheduled','retry_wait') RETURNING `+columns, id))
 	if err != ErrNotFound {
+		if m := observability.From(ctx); err == nil && m != nil {
+			m.Cancellations.Inc()
+		}
 		return j, err
 	}
 	j, err = r.Get(ctx, id)

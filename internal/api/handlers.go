@@ -2,8 +2,10 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/job"
+	"github.com/pritishsharma2006/ChronoMesh/internal/observability"
 	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
 )
 
@@ -15,7 +17,15 @@ func (h handler) submit(w http.ResponseWriter, r *http.Request) (int, any) {
 	if p != nil {
 		return reject(p)
 	}
+	start := time.Now()
 	j, created, err := h.store.Submit(r.Context(), in)
+	metrics := observability.From(r.Context())
+	metrics.DB("submit", start, err)
+	if metrics != nil {
+		if outcome := creationOutcome(created, err); outcome != "" {
+			metrics.Submissions.WithLabelValues(outcome).Inc()
+		}
+	}
 	if err != nil {
 		return reject(failure(err))
 	}
@@ -37,7 +47,10 @@ func (h handler) get(_ http.ResponseWriter, r *http.Request) (int, any) {
 	if r.URL.RawQuery != "" {
 		return reject(invalid("job retrieval does not accept query parameters"))
 	}
+	start := time.Now()
 	j, err := h.store.Get(r.Context(), id)
+	metrics := observability.From(r.Context())
+	metrics.DB("get", start, err)
 	if err != nil {
 		return reject(failure(err))
 	}
@@ -52,7 +65,10 @@ func (h handler) cancel(_ http.ResponseWriter, r *http.Request) (int, any) {
 	if r.URL.RawQuery != "" {
 		return reject(invalid("cancellation does not accept query parameters"))
 	}
+	start := time.Now()
 	j, err := h.store.Cancel(r.Context(), id)
+	metrics := observability.From(r.Context())
+	metrics.DB("cancel", start, err)
 	if err != nil {
 		return reject(failure(err))
 	}
@@ -64,7 +80,10 @@ func (h handler) list(_ http.ResponseWriter, r *http.Request) (int, any) {
 	if p != nil {
 		return reject(p)
 	}
+	start := time.Now()
 	jobs, more, err := h.store.Summaries(r.Context(), o.ListOptions)
+	metrics := observability.From(r.Context())
+	metrics.DB("summaries", start, err)
 	if err != nil {
 		return reject(failure(err))
 	}
@@ -88,7 +107,10 @@ func (h handler) attempts(_ http.ResponseWriter, r *http.Request) (int, any) {
 	if p != nil {
 		return reject(p)
 	}
+	start := time.Now()
 	page, err := h.store.Attempts(r.Context(), id, o.Limit, o.Offset)
+	metrics := observability.From(r.Context())
+	metrics.DB("attempts", start, err)
 	if err != nil {
 		return reject(failure(err))
 	}
@@ -97,4 +119,18 @@ func (h handler) attempts(_ http.ResponseWriter, r *http.Request) (int, any) {
 		out.Attempts[i] = history(a)
 	}
 	return http.StatusOK, out
+}
+
+// Failed and ambiguous writes never count as creation or idempotent success.
+func creationOutcome(created bool, err error) string {
+	switch {
+	case err == postgres.ErrIdempotency || err == postgres.ErrConflict:
+		return "conflict"
+	case err != nil:
+		return ""
+	case created:
+		return "created"
+	default:
+		return "idempotent"
+	}
 }

@@ -16,6 +16,7 @@ func (e env) lookup(k string) (string, bool) { v, ok := e[k]; return v, ok }
 
 func TestValid(t *testing.T) {
 	defaults := Config{
+		APIMetricsAddr: "127.0.0.1:9091", SchedulerMetricsAddr: "127.0.0.1:9092", WorkerMetricsAddr: "127.0.0.1:9093", SnapshotInterval: 15 * time.Second, SnapshotTimeout: 2 * time.Second,
 		RedisNotificationsEnabled: true, RedisNotificationChannel: "chronomesh:v1:jobs:available", RedisOperationTimeout: 500 * time.Millisecond,
 		SchedulerBatchSize: 100, RecoveryBatchSize: 100, SchedulerPollInterval: time.Second, SchedulerOperationTimeout: 10 * time.Second,
 		DBMaxConns: 10, DBStartupTimeout: 15 * time.Second,
@@ -26,6 +27,7 @@ func TestValid(t *testing.T) {
 		JobTimeout: 5 * time.Minute, ShutdownTimeout: 10 * time.Second,
 	}
 	custom := Config{
+		APIMetricsAddr: "127.0.0.1:9091", SchedulerMetricsAddr: "127.0.0.1:9092", WorkerMetricsAddr: "127.0.0.1:9093", SnapshotInterval: 15 * time.Second, SnapshotTimeout: 2 * time.Second,
 		RedisNotificationChannel: "test_1:queue.v1", RedisOperationTimeout: 10 * time.Millisecond,
 		SchedulerBatchSize: 1000, RecoveryBatchSize: 1, SchedulerPollInterval: 10 * time.Millisecond, SchedulerOperationTimeout: 5 * time.Minute,
 		DBMaxConns: 1, DBStartupTimeout: time.Minute,

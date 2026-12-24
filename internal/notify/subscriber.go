@@ -8,13 +8,15 @@ import (
 	"time"
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
+	"github.com/pritishsharma2006/ChronoMesh/internal/observability"
 	"github.com/redis/go-redis/v9"
 )
 
 type Subscription struct {
-	wake chan struct{}
-	done chan struct{}
-	stop context.CancelFunc
+	metrics *observability.Metrics
+	wake    chan struct{}
+	done    chan struct{}
+	stop    context.CancelFunc
 }
 
 // Wakeups is nil when disabled. Never close the channel: a closed channel
@@ -46,7 +48,7 @@ func Subscribe(parent context.Context, cfg config.Config, log *slog.Logger) (*Su
 		return &Subscription{}, nil
 	}
 	ctx, stop := context.WithCancel(parent)
-	s := &Subscription{wake: make(chan struct{}, 1), done: make(chan struct{}), stop: stop}
+	s := &Subscription{metrics: observability.From(parent), wake: make(chan struct{}, 1), done: make(chan struct{}), stop: stop}
 	go func() {
 		defer close(s.done)
 		defer client.Close()
@@ -62,6 +64,12 @@ func (s *Subscription) run(ctx context.Context, client *redis.Client, cfg config
 	for ctx.Err() == nil {
 		sub := client.Subscribe(ctx)
 		connected := s.listen(ctx, sub, cfg, func() {
+			if s.metrics != nil {
+				s.metrics.Connected.Set(1)
+				if everConnected {
+					s.metrics.Reconnections.Inc()
+				}
+			}
 			state := "established"
 			if everConnected {
 				state = "re-established"
@@ -71,6 +79,9 @@ func (s *Subscription) run(ctx context.Context, client *redis.Client, cfg config
 			offline = false
 			s.signal()
 		})
+		if s.metrics != nil {
+			s.metrics.Connected.Set(0)
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -91,8 +102,15 @@ func (s *Subscription) run(ctx context.Context, client *redis.Client, cfg config
 }
 
 func (s *Subscription) receive(channel string, msg any) {
-	if m, ok := msg.(*redis.Message); ok && m.Channel == channel && m.Payload == signal {
-		s.signal()
+	if m, ok := msg.(*redis.Message); ok {
+		outcome := "ignored"
+		if m.Channel == channel && m.Payload == signal {
+			outcome = "valid"
+			s.signal()
+		}
+		if s.metrics != nil {
+			s.metrics.Received.WithLabelValues(outcome).Inc()
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
+	"github.com/pritishsharma2006/ChronoMesh/internal/observability"
 	"github.com/redis/go-redis/v9"
 	"github.com/redis/go-redis/v9/logging"
 )
@@ -79,6 +80,9 @@ func (p *Publisher) Publish(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, p.timeout)
 	defer cancel()
 	err := p.client.Publish(ctx, p.channel, signal).Err()
+	if m := observability.From(parent); m != nil {
+		m.Published.WithLabelValues(observability.Outcome(err)).Inc()
+	}
 	if parent.Err() != nil {
 		return
 	}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
+	"github.com/pritishsharma2006/ChronoMesh/internal/observability"
 )
 
 type Result struct {
@@ -47,6 +48,7 @@ func Run(ctx context.Context, store Store, cfg config.Config, log *slog.Logger) 
 }
 
 func RunWithPublisher(ctx context.Context, store Store, cfg config.Config, log *slog.Logger, publish func(context.Context)) {
+	m := observability.From(ctx)
 	delay := time.Duration(0)
 	timer := time.NewTimer(0)
 	defer timer.Stop()
@@ -63,6 +65,10 @@ func RunWithPublisher(ctx context.Context, store Store, cfg config.Config, log *
 		promote, stop := context.WithTimeout(ctx, cfg.SchedulerOperationTimeout)
 		promoted, promoteErr := store.PromoteDue(promote, cfg.SchedulerBatchSize)
 		stop()
+		m.Phase("delayed", start, promoteErr)
+		if m != nil && promoteErr == nil {
+			m.Promoted.Add(float64(promoted))
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -70,14 +76,23 @@ func RunWithPublisher(ctx context.Context, store Store, cfg config.Config, log *
 		retry, stop := context.WithTimeout(ctx, cfg.SchedulerOperationTimeout)
 		retries, retryErr := store.PromoteDueRetries(retry, cfg.SchedulerBatchSize)
 		stop()
+		m.Phase("retry", retryStart, retryErr)
+		if m != nil && retryErr == nil {
+			m.PromotedRetries.Add(float64(retries))
+		}
 		retryDuration := time.Since(retryStart)
 		if ctx.Err() != nil {
 			return
 		}
 
+		recurringStart := time.Now()
 		recurring, stop := context.WithTimeout(ctx, cfg.SchedulerOperationTimeout)
 		result, recurringErr := store.MaterializeDue(recurring, cfg.SchedulerBatchSize)
 		stop()
+		m.Phase("recurring", recurringStart, recurringErr)
+		if m != nil {
+			m.Created.Add(float64(result.Created))
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -86,6 +101,13 @@ func RunWithPublisher(ctx context.Context, store Store, cfg config.Config, log *
 		recovery, stop := context.WithTimeout(ctx, cfg.SchedulerOperationTimeout)
 		counts, recoveryErr := store.RecoverExpiredJobs(recovery, cfg.RecoveryBatchSize)
 		stop()
+		m.Phase("recovery", recoveryStart, recoveryErr)
+		if m != nil && recoveryErr == nil {
+			m.Recovered.WithLabelValues("pending").Add(float64(counts.Pending))
+			m.Recovered.WithLabelValues("dead_letter").Add(float64(counts.DeadLetter))
+			m.Dead.WithLabelValues("recovery").Add(float64(counts.DeadLetter))
+			m.Abandoned.Add(float64(counts.Abandoned))
+		}
 		recoveryDuration := time.Since(recoveryStart)
 		if ctx.Err() != nil {
 			return

@@ -1,0 +1,365 @@
+{
+  "uid": "chronomesh",
+  "title": "ChronoMesh operations",
+  "schemaVersion": 41,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Executor outcomes",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (rate(chronomesh_job_executions_total[1m]))"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Confirmed successful completions",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(chronomesh_job_completions_total{status=\"succeeded\"}[1m]))"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Executor duration (seconds)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(chronomesh_job_execution_duration_seconds_bucket[1m])))",
+          "legendFormat": "P50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(chronomesh_job_execution_duration_seconds_bucket[1m])))",
+          "legendFormat": "P95"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(chronomesh_job_execution_duration_seconds_bucket[1m])))",
+          "legendFormat": "P99"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Worker utilization",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "chronomesh_worker_active_jobs{job=\"worker\"} / chronomesh_worker_capacity{job=\"worker\"}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Pending and dead-letter jobs",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (status) (chronomesh_jobs_by_status{status=~\"pending|dead_letter\"} and on(instance,job) (chronomesh_db_snapshot_refresh_success == 1) and on(instance,job) (time() - chronomesh_db_snapshot_last_success_timestamp_seconds < 45))"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Oldest eligible age (seconds)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(chronomesh_oldest_eligible_pending_age_seconds and (chronomesh_db_snapshot_refresh_success == 1) and (time() - chronomesh_db_snapshot_last_success_timestamp_seconds < 45))"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Retry waits and promotions",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(chronomesh_job_retries_scheduled_total[1m]))",
+          "legendFormat": "scheduled"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(chronomesh_job_retries_promoted_total[1m]))",
+          "legendFormat": "promoted"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Expired leases recovered",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status) (rate(chronomesh_expired_jobs_recovered_total[1m]))"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Renewal failures",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (rate(chronomesh_lease_renewals_total{outcome!=\"success\"}[1m]))"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Repository P95 (seconds)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le,operation) (rate(chronomesh_db_operation_duration_seconds_bucket[1m])))"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Pool utilization",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "chronomesh_db_pool_acquired / chronomesh_db_pool_max"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Publish failures",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(chronomesh_redis_notifications_published_total{outcome=\"error\"}[1m]))"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Snapshot age (seconds)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - chronomesh_db_snapshot_last_success_timestamp_seconds"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Scrape availability",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Last snapshot successful",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "chronomesh_db_snapshot_refresh_success"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "Worker scans",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "cm-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (trigger) (rate(chronomesh_worker_wakeups_total[1m]))"
+        }
+      ]
+    }
+  ]
+}

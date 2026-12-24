@@ -16,6 +16,11 @@ import (
 )
 
 type Config struct {
+	APIMetricsAddr            string
+	SchedulerMetricsAddr      string
+	WorkerMetricsAddr         string
+	SnapshotInterval          time.Duration
+	SnapshotTimeout           time.Duration
 	SchedulerPollInterval     time.Duration
 	SchedulerBatchSize        int
 	RecoveryBatchSize         int
@@ -57,6 +62,26 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		HTTPAddr:    get("HTTP_ADDR", "127.0.0.1:8080"),
 		DatabaseURL: get("DATABASE_URL", "postgres://chronomesh:chronomesh_dev@127.0.0.1:5433/chronomesh?sslmode=disable"),
 		RedisURL:    get("REDIS_URL", "redis://127.0.0.1:6380/0"),
+	}
+	enabled := get("METRICS_ENABLED", "true")
+	if enabled != "true" && enabled != "false" {
+		return Config{}, fmt.Errorf("METRICS_ENABLED must be true or false")
+	}
+	for _, a := range []struct {
+		key, def string
+		dest     *string
+	}{
+		{"API_METRICS_ADDR", "127.0.0.1:9091", &c.APIMetricsAddr},
+		{"SCHEDULER_METRICS_ADDR", "127.0.0.1:9092", &c.SchedulerMetricsAddr},
+		{"WORKER_METRICS_ADDR", "127.0.0.1:9093", &c.WorkerMetricsAddr},
+	} {
+		addr, err := netip.ParseAddrPort(get(a.key, a.def))
+		if err != nil || addr.Port() == 0 || addr.Addr().Zone() != "" {
+			return Config{}, fmt.Errorf("%s requires explicit IP:port", a.key)
+		}
+		if enabled == "true" {
+			*a.dest = addr.String()
+		}
 	}
 	if strings.TrimSpace(c.AppEnv) == "" {
 		return Config{}, fmt.Errorf("APP_ENV must not be blank")
@@ -131,6 +156,8 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		key, fallback string
 		dest          *time.Duration
 	}{
+		{"METRICS_SNAPSHOT_INTERVAL", "15s", &c.SnapshotInterval},
+		{"METRICS_SNAPSHOT_TIMEOUT", "2s", &c.SnapshotTimeout},
 		{"DB_STARTUP_TIMEOUT", "15s", &c.DBStartupTimeout},
 		{"REDIS_OPERATION_TIMEOUT", "500ms", &c.RedisOperationTimeout},
 		{"SCHEDULER_POLL_INTERVAL", "1s", &c.SchedulerPollInterval},
@@ -147,6 +174,9 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 			return Config{}, fmt.Errorf("%s must be a positive Go duration", field.key)
 		}
 		*field.dest = d
+	}
+	if c.SnapshotInterval < time.Second || c.SnapshotInterval > time.Hour || c.SnapshotTimeout < 10*time.Millisecond || c.SnapshotTimeout > 30*time.Second {
+		return Config{}, fmt.Errorf("snapshot interval requires 1s–1h and timeout 10ms–30s")
 	}
 	if c.RedisOperationTimeout < 10*time.Millisecond || c.RedisOperationTimeout > 5*time.Second {
 		return Config{}, fmt.Errorf("REDIS_OPERATION_TIMEOUT must be between 10ms and 5s")

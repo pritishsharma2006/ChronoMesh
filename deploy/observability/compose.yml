@@ -1,0 +1,24 @@
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports: ["127.0.0.1:19090:9090"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    tmpfs: ["/prometheus:uid=65534"]
+  grafana:
+    image: grafana/grafana:12.1.1
+    profiles: [dashboard]
+    ports: ["127.0.0.1:13000:3000"]
+    entrypoint: ["/bin/sh", "-ec", 'test -n "$$GF_SECURITY_ADMIN_PASSWORD" || { echo "Set CM_GRAFANA_PASSWORD"; exit 1; }; exec /run.sh']
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${CM_GRAFANA_PASSWORD:-}
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboard.json:/etc/chronomesh/dashboard.json:ro
+    tmpfs: ["/var/lib/grafana:uid=472"]
+networks:
+  default:
+    driver: bridge

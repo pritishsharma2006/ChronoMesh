@@ -7,7 +7,15 @@ in their own HTTP handlers.
 
 ## Status
 
-CP-11 adds non-destructive [dead-letter inspection and replay](#dead-letter-inspection-and-replay) alongside durable retries and
+CP-12 adds [Prometheus metrics, health probes and an optional Grafana dashboard](docs/observability.md).
+The API, scheduler and worker serve `/metrics`, `/healthz` and `/readyz` on
+separate loopback listeners at ports 9091, 9092 and 9093 respectively. Set
+`WORKER_METRICS_ADDR=127.0.0.1:9094` for a second worker or set
+`METRICS_ENABLED=false` to disable operational listeners and collection.
+Each scheduler instance also needs its own `SCHEDULER_METRICS_ADDR` on a shared host.
+Run `pwsh -NoProfile -File ./docs/observability-demo.ps1` for an isolated demo.
+
+ChronoMesh supports non-destructive [dead-letter inspection and replay](#dead-letter-inspection-and-replay) alongside durable retries and
 [optional Redis wakeups](#redis-availability-notifications). Three independent Go processes use
 PostgreSQL 17 as the source of truth. The API accepts and manages jobs and
 [recurring schedules](docs/api.md#recurring-schedules). The scheduler promotes

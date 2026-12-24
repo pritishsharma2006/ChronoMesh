@@ -9,6 +9,7 @@ import (
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
 	"github.com/pritishsharma2006/ChronoMesh/internal/job"
+	"github.com/pritishsharma2006/ChronoMesh/internal/observability"
 	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
 )
 
@@ -40,6 +41,19 @@ func RunWithWakeups(ctx context.Context, store Store, executor Executor, cfg con
 	defer stopCleanup()
 	work, stopWork := context.WithCancel(cleanup)
 	defer stopWork()
+	m := observability.From(ctx)
+	if m != nil {
+		m.Capacity.Set(float64(cfg.WorkerConcurrency))
+	}
+	// Arm both deadlines on cancellation, even while Claim is returning.
+	armed := make(chan struct{})
+	var cancelHTTP, cancelDB *time.Timer
+	context.AfterFunc(ctx, func() {
+		reserve := min(2*time.Second, cfg.ShutdownTimeout/5)
+		cancelHTTP = time.AfterFunc(cfg.ShutdownTimeout-reserve, stopWork)
+		cancelDB = time.AfterFunc(cfg.ShutdownTimeout, stopCleanup)
+		close(armed)
+	})
 	finished := make(chan struct{}, cfg.WorkerConcurrency)
 	active := 0
 	timer := time.NewTimer(0)
@@ -77,8 +91,16 @@ func RunWithWakeups(ctx context.Context, store Store, executor Executor, cfg con
 			default:
 			}
 			free := cfg.WorkerConcurrency - active
+			if m != nil {
+				trigger := "poll"
+				if notified {
+					trigger = "notification"
+				}
+				m.Wakeups.WithLabelValues(trigger).Inc()
+			}
 			start := time.Now()
 			claims, err := store.Claim(ctx, cfg.WorkerID, min(100, free), cfg.LeaseDuration)
+			m.DB("claim", start, err)
 			if err != nil {
 				notified = false
 				delay = backoff(delay)
@@ -97,8 +119,17 @@ func RunWithWakeups(ctx context.Context, store Store, executor Executor, cfg con
 			notified = false
 			for _, claim := range claims {
 				active++
+				if m != nil {
+					m.Claims.Inc()
+					m.Active.Inc()
+				}
 				go func() {
-					defer func() { finished <- struct{}{} }()
+					defer func() {
+						if m != nil {
+							m.Active.Dec()
+						}
+						finished <- struct{}{}
+					}()
 					process(ctx, work, cleanup, store, executor, claim, start, cfg, logger)
 				}()
 			}
@@ -108,10 +139,8 @@ func RunWithWakeups(ctx context.Context, store Store, executor Executor, cfg con
 			}
 		}
 	}
-	// Keep the final fifth (up to two seconds) for recording interruptions.
-	reserve := min(2*time.Second, cfg.ShutdownTimeout/5)
-	cancelHTTP := time.AfterFunc(cfg.ShutdownTimeout-reserve, stopWork)
-	cancelDB := time.AfterFunc(cfg.ShutdownTimeout, stopCleanup)
+	<-armed
+	logger.Info("worker shutdown", "phase", "draining", "active", active)
 	defer cancelHTTP.Stop()
 	defer cancelDB.Stop()
 	for range active {
@@ -130,6 +159,7 @@ func executionDeadline(c postgres.ClaimedJob, ownershipEnd, now time.Time, lease
 }
 
 func process(poll, work, cleanup context.Context, store Store, executor Executor, c postgres.ClaimedJob, start time.Time, cfg config.Config, log *slog.Logger) {
+	m := observability.From(poll)
 	began := time.Now()
 	ownershipEnd := initialOwnershipEnd(c, start, cfg.LeaseDuration)
 	deadline := executionDeadline(c, ownershipEnd, began, cfg.LeaseDuration)
@@ -165,6 +195,9 @@ func process(poll, work, cleanup context.Context, store Store, executor Executor
 	// Never replay HTTP on a persistence error, even if COMMIT was ambiguous.
 	now := time.Now()
 	if !now.Before(ownershipEnd) {
+		if m != nil {
+			m.Losses.WithLabelValues("deadline").Inc()
+		}
 		log.Warn("result withheld", "reason", "ownership_deadline_elapsed")
 		return
 	}
@@ -173,13 +206,33 @@ func process(poll, work, cleanup context.Context, store Store, executor Executor
 	defer cancel()
 	persist := time.Now()
 	decision, err := store.CompleteWithDecision(ctx, c, result)
+	m.DB("complete", persist, err)
 	log = log.With("completion_duration", time.Since(persist))
 	switch {
 	case errors.Is(err, postgres.ErrOwnershipLost):
+		if m != nil {
+			m.Losses.WithLabelValues("completion").Inc()
+		}
 		log.Warn("ownership lost")
 	case err != nil:
+		if m != nil {
+			m.Unconfirmed.Inc()
+		}
 		log.Error("completion unconfirmed")
 	default:
+		if m != nil {
+			switch decision.Status {
+			case job.Succeeded, job.RetryWait, job.DeadLetter:
+				m.Completions.WithLabelValues(string(decision.Status)).Inc()
+			}
+			if decision.Status == job.RetryWait {
+				m.Retries.Inc()
+				m.Delay.Observe(float64(decision.DelayMS) / 1000)
+			}
+			if decision.Status == job.DeadLetter {
+				m.Dead.WithLabelValues("execution").Inc()
+			}
+		}
 		log.Info("execution recorded", "job_status", decision.Status, "retry_delay_ms", decision.DelayMS, "remaining_attempts", decision.Remaining)
 	}
 }

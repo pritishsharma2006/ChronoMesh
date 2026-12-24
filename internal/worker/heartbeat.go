@@ -8,6 +8,7 @@ import (
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
 	"github.com/pritishsharma2006/ChronoMesh/internal/job"
+	"github.com/pritishsharma2006/ChronoMesh/internal/observability"
 	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
 )
 
@@ -46,7 +47,25 @@ func executeOwned(work context.Context, store Store, executor Executor, c postgr
 	beat := time.NewTimer(time.Until(start.Add(cfg.HeartbeatInterval)))
 	defer beat.Stop()
 	finished := make(chan job.ExecutionResult, 1)
-	go func() { finished <- executor.Execute(ctx, c) }()
+	m := observability.From(ctx)
+	go func() {
+		if m != nil {
+			m.Started.Inc()
+		}
+		start := time.Now()
+		result := executor.Execute(ctx, c)
+		if m != nil {
+			label := "success"
+			if !result.Valid() {
+				label = "invalid"
+			} else if result.Failure != "" {
+				label = string(result.Failure)
+			}
+			m.Duration.Observe(time.Since(start).Seconds())
+			m.Executions.WithLabelValues(label).Inc()
+		}
+		finished <- result
+	}()
 	renewed := make(chan renewal, 1)
 	pending := false
 	failures := 0
@@ -68,6 +87,15 @@ func executeOwned(work context.Context, store Store, executor Executor, c postgr
 					}
 				}
 				stop()
+				m.DB("renew", opStart, err)
+				if m != nil {
+					outcome := "success"
+					if err != nil {
+						outcome = renewalFailure(err)
+					}
+					m.Renewals.WithLabelValues(outcome).Inc()
+					m.RenewDuration.Observe(time.Since(opStart).Seconds())
+				}
 				renewed <- renewal{opStart, result, err}
 			}()
 		case r := <-renewed:
@@ -85,6 +113,9 @@ func executeOwned(work context.Context, store Store, executor Executor, c postgr
 				if category == "ownership_lost" || category == "internal" {
 					cancel()
 					<-finished
+					if m != nil {
+						m.Losses.WithLabelValues("renewal").Inc()
+					}
 					log.Warn("execution cancelled", "reason", category)
 					return job.ExecutionResult{}, time.Time{}
 				}
@@ -100,6 +131,9 @@ func executeOwned(work context.Context, store Store, executor Executor, c postgr
 			if !now.Before(next) {
 				cancel()
 				<-finished
+				if m != nil {
+					m.Losses.WithLabelValues("deadline").Inc()
+				}
 				log.Warn("execution cancelled", "reason", "late_renewal")
 				return job.ExecutionResult{}, time.Time{}
 			}
@@ -114,6 +148,9 @@ func executeOwned(work context.Context, store Store, executor Executor, c postgr
 			if pending {
 				<-renewed
 			}
+			if m != nil {
+				m.Losses.WithLabelValues("deadline").Inc()
+			}
 			log.Warn("execution cancelled", "reason", "lease_budget_exhausted")
 			return job.ExecutionResult{}, time.Time{}
 		case result := <-finished:
@@ -126,11 +163,17 @@ func executeOwned(work context.Context, store Store, executor Executor, c postgr
 			if pending {
 				r := <-renewed
 				if errors.Is(r.err, postgres.ErrOwnershipLost) {
+					if m != nil {
+						m.Losses.WithLabelValues("renewal").Inc()
+					}
 					log.Warn("ownership lost before completion")
 					return job.ExecutionResult{}, time.Time{}
 				}
 			}
 			if !time.Now().Before(safeUntil) {
+				if m != nil {
+					m.Losses.WithLabelValues("deadline").Inc()
+				}
 				log.Warn("result withheld", "reason", "lease_budget_exhausted")
 				return job.ExecutionResult{}, time.Time{}
 			}

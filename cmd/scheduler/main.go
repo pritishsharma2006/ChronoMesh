@@ -11,13 +11,14 @@ import (
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/config"
 	"github.com/pritishsharma2006/ChronoMesh/internal/notify"
+	"github.com/pritishsharma2006/ChronoMesh/internal/observability"
 	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
 	"github.com/pritishsharma2006/ChronoMesh/internal/scheduler"
 )
 
 func main() {
 	cfg, err := config.Load()
-	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel})).With("role", "scheduler")
 	if err != nil {
 		logger.Error("invalid configuration", "error", err)
 		os.Exit(1)
@@ -68,6 +69,12 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	defer publisher.Close()
+	ctx, join, err := observability.Start(ctx, cfg.SchedulerMetricsAddr, pool, 0, 0, cfg.ShutdownTimeout, logger)
+	if err != nil {
+		return err
+	}
+	defer join()
+	observability.Ready(ctx)
 	logger.Info("scheduler started", "poll_interval", cfg.SchedulerPollInterval, "batch_size", cfg.SchedulerBatchSize)
 	scheduler.RunWithPublisher(ctx, postgres.NewSchedules(pool), cfg, logger, publisher.Publish)
 	return nil

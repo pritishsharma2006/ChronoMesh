@@ -36,6 +36,7 @@ try {
     if ($LASTEXITCODE) { throw 'Redis startup failed' }
     $pgAddr = docker port $pg 5432/tcp
     $redisAddr = docker port $redis 6379/tcp
+    $env:METRICS_ENABLED = 'false'
     $env:DATABASE_URL = "postgres://postgres:demo@$pgAddr/postgres?sslmode=disable"
     $env:REDIS_URL = "redis://$redisAddr/0"
     $env:REDIS_NOTIFICATIONS_ENABLED = 'true'

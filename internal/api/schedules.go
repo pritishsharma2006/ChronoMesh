@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/job"
+	"github.com/pritishsharma2006/ChronoMesh/internal/observability"
 	"github.com/pritishsharma2006/ChronoMesh/internal/postgres"
 	"github.com/pritishsharma2006/ChronoMesh/internal/scheduler"
 )
@@ -76,7 +77,10 @@ func (h handler) createSchedule(w http.ResponseWriter, r *http.Request) (int, an
 	if expression == "" {
 		return reject(invalid("cron_expression is required"))
 	}
+	start := time.Now()
 	s, err := h.schedules.Create(r.Context(), task, expression)
+	metrics := observability.From(r.Context())
+	metrics.DB("schedule_create", start, err)
 	if err != nil {
 		return scheduleError(err)
 	}
@@ -89,7 +93,10 @@ func (h handler) listSchedules(_ http.ResponseWriter, r *http.Request) (int, any
 	if p != nil {
 		return reject(p)
 	}
+	start := time.Now()
 	schedules, more, err := h.schedules.List(r.Context(), postgres.ScheduleOptions{Enabled: q.Enabled, Limit: q.Limit, Offset: q.Offset})
+	metrics := observability.From(r.Context())
+	metrics.DB("schedule_list", start, err)
 	if err != nil {
 		return scheduleError(err)
 	}
@@ -107,7 +114,10 @@ func (h handler) getSchedule(_ http.ResponseWriter, r *http.Request) (int, any) 
 	if !postgres.ValidID(id) || r.URL.RawQuery != "" {
 		return reject(invalid("expected a schedule UUID without query parameters"))
 	}
+	start := time.Now()
 	s, err := h.schedules.Get(r.Context(), id)
+	metrics := observability.From(r.Context())
+	metrics.DB("schedule_get", start, err)
 	if err != nil {
 		return scheduleError(err)
 	}
@@ -122,7 +132,10 @@ func (h handler) disableSchedule(_ http.ResponseWriter, r *http.Request) (int, a
 	if r.ContentLength != 0 {
 		return reject(invalid("disable requires an empty body"))
 	}
+	start := time.Now()
 	s, err := h.schedules.Disable(r.Context(), id)
+	metrics := observability.From(r.Context())
+	metrics.DB("schedule_disable", start, err)
 	if err != nil {
 		return scheduleError(err)
 	}

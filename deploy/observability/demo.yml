@@ -1,0 +1,64 @@
+x-process: &process
+  image: python:3.13-alpine
+  user: "65534"
+  volumes:
+    - ${CM_BIN_DIR:-../../tmp/cm12}:/app:ro
+  depends_on:
+    db: { condition: service_healthy }
+    cache: { condition: service_started }
+  environment: &common
+    DATABASE_URL: postgres://postgres:${CM_DEMO_SECRET:?set demo secret}@db:5432/postgres?sslmode=disable
+    REDIS_URL: redis://cache:6379/0
+    HTTP_ADDR: 0.0.0.0:8080
+    API_METRICS_ADDR: 0.0.0.0:9091
+    SCHEDULER_METRICS_ADDR: 0.0.0.0:9092
+    WORKER_METRICS_ADDR: 0.0.0.0:9093
+    METRICS_SNAPSHOT_INTERVAL: 1s
+    METRICS_SNAPSHOT_TIMEOUT: 500ms
+    POLL_INTERVAL: 300ms
+    SCHEDULER_POLL_INTERVAL: 200ms
+    LEASE_DURATION: 2s
+    HEARTBEAT_INTERVAL: 400ms
+    HEARTBEAT_OPERATION_TIMEOUT: 300ms
+    SHUTDOWN_TIMEOUT: 6s
+    WORKER_ALLOWLIST: ${CM_RECEIVER_IP:-127.0.0.1}:8090
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${CM_DEMO_SECRET:?set demo secret}
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 1s
+      retries: 30
+  cache:
+    image: redis:7-alpine
+    tmpfs: ["/data"]
+  receiver:
+    image: python:3.13-alpine
+    command: ["python", "-u", "/receiver.py"]
+    volumes:
+      - ./receiver.py:/receiver.py:ro
+  api:
+    <<: *process
+    entrypoint: /app/chronomesh
+    ports: ["127.0.0.1:18080:8080", "127.0.0.1:19091:9091"]
+  scheduler:
+    <<: *process
+    entrypoint: /app/scheduler
+    ports: ["127.0.0.1:19092:9092"]
+  worker-a:
+    <<: *process
+    entrypoint: /app/worker
+    environment:
+      <<: *common
+      WORKER_ID: worker-a
+    ports: ["127.0.0.1:19093:9093"]
+  worker-b:
+    <<: *process
+    entrypoint: /app/worker
+    environment:
+      <<: *common
+      WORKER_ID: worker-b
+    ports: ["127.0.0.1:19094:9093"]
