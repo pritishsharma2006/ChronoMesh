@@ -98,13 +98,13 @@ func (in CreateJob) valid() bool {
 }
 
 const columns = `id::text,name,target_url,method,payload,priority,max_attempts,initial_backoff_ms,max_backoff_ms,timeout_ms,
- status,scheduled_at,attempt_count,idempotency_key,schedule_id::text,occurrence_at,worker_id,claim_token::text,lease_expires_at,last_error,created_at,updated_at,completed_at`
+ status,scheduled_at,attempt_count,idempotency_key,schedule_id::text,occurrence_at,worker_id,claim_token::text,lease_expires_at,last_error,created_at,updated_at,completed_at,replayed_from_job_id::text`
 
 func scanJob(row pgx.Row) (job.Job, error) {
 	var j job.Job
 	err := row.Scan(&j.ID, &j.Name, &j.TargetURL, &j.Method, &j.Payload, &j.Priority, &j.MaxAttempts, &j.InitialBackoffMS, &j.MaxBackoffMS, &j.TimeoutMS,
 		&j.Status, &j.ScheduledAt, &j.AttemptCount, &j.IdempotencyKey, &j.ScheduleID, &j.OccurrenceAt,
-		&j.WorkerID, &j.ClaimToken, &j.LeaseExpiresAt, &j.LastError, &j.CreatedAt, &j.UpdatedAt, &j.CompletedAt)
+		&j.WorkerID, &j.ClaimToken, &j.LeaseExpiresAt, &j.LastError, &j.CreatedAt, &j.UpdatedAt, &j.CompletedAt, &j.ReplayedFromJobID)
 	if err != nil {
 		return job.Job{}, classify(err)
 	}

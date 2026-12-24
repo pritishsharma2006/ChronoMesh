@@ -7,7 +7,7 @@ in their own HTTP handlers.
 
 ## Status
 
-CP-10 adds durable retries with capped exponential backoff, equal jitter and
+CP-11 adds non-destructive [dead-letter inspection and replay](#dead-letter-inspection-and-replay) alongside durable retries and
 [optional Redis wakeups](#redis-availability-notifications). Three independent Go processes use
 PostgreSQL 17 as the source of truth. The API accepts and manages jobs and
 [recurring schedules](docs/api.md#recurring-schedules). The scheduler promotes
@@ -213,8 +213,8 @@ The only accepted message is the exact constant below.
 {"version":1,"type":"jobs_available"}
 ```
 
-- **API** publishes after PostgreSQL commits a new pending job. Future jobs,
-  idempotent replays, cancellations and failed submissions produce no hint.
+- **API** publishes after PostgreSQL commits a new pending submission or replay.
+  Reusing a key for the same operation, cancelling or failing creates no hint.
 - **Scheduler** publishes once per pass if promotion, recurring creation or
   recovery commits at least one pending job. Other independent failures in that
   pass leave these committed jobs eligible. Verifying an existing occurrence
@@ -527,6 +527,58 @@ foreach ($path in 'temporary', 'exhaust') {
 Expect `503 → 503 → 200` and `succeeded` for the first job, then three
 503 responses and `dead_letter` for the second.
 
+## Dead-letter inspection and replay
+
+The logical dead-letter queue consists of terminal `jobs` rows with status
+`dead_letter`. A replay creates an independent pending job. The original
+stays in the list with its failure, completion time and full attempt history.
+Check that the underlying problem is resolved and determine whether the
+receiver already acted before starting a replay.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/v1/dead-letter/jobs?limit=20&offset=0` | Summaries ordered by completion time and UUID, newest first |
+| `GET /api/v1/dead-letter/jobs/{id}` | Inspect the terminal job, retry configuration and last error |
+| `GET /api/v1/jobs/{id}/attempts` | Inspect the source or child's paginated execution history |
+| `POST /api/v1/dead-letter/jobs/{id}/replay` | Create a new job with a required replay-specific `Idempotency-Key` |
+
+The child copies the task exactly and starts with zero attempts and a fresh
+budget. It receives a new ID, no ownership or errors, and immediate eligibility
+from PostgreSQL. It follows the ordinary claim, heartbeat, retry, cancellation
+and crash recovery rules. The optional `replayed_from_job_id` in job details
+and summaries points to the immediate source. A failed replay can itself be
+replayed. A replay of a recurring occurrence runs once independently, without
+the schedule ID or occurrence time. The original occurrence and schedule
+cursor remain unchanged.
+
+**Keep the replay key until the outcome is known.** The first request returns
+201 and a Location for the child. Repeating the same key and source returns
+200 with that child's current state, even after an API restart. Use the same
+key after a lost response. Changing the source with that key returns 409.
+Choosing a fresh key intentionally creates another execution.
+
+Submission keys and replay keys have separate database namespaces. Neither
+prevents duplicate external effects. Attempts on one job share its
+`X-ChronoMesh-Job-ID`, but a replay sends a new ID and restarts
+`X-ChronoMesh-Attempt` at 1. A receiver that must deduplicate across jobs
+needs its own stable business identifier. Replay cannot undo earlier effects.
+
+### Isolated PowerShell replay demonstration
+
+Run from the repository root on Windows with PowerShell 7, Go and Docker.
+The [demo](docs/recovery-demo.ps1) builds temporary binaries and starts its
+own PostgreSQL, Redis and HTTP receiver on dynamic loopback ports.
+
+```powershell
+pwsh -NoProfile -File ./docs/recovery-demo.ps1 -Replay
+```
+
+It returns 503 to a one-attempt job, inspects the dead letter, requests a
+replay, then returns 204 to the child. It checks that the same key returns
+the successful child with HTTP 200 and cleans up its processes, containers
+and binaries. See the [API walkthrough](docs/api.md#dead-letter-inspection-and-replay)
+for individual requests. Keep this unauthenticated API isolated from untrusted callers.
+
 ## Automatic crash recovery
 
 On startup and after every polling delay, each scheduler promotes delayed jobs
@@ -696,6 +748,8 @@ changes and leave applied files unchanged. There is no automatic database reset.
   ownership and completion. Running jobs require a worker, UUID claim token
   and lease expiry. Other states forbid them. Only terminal jobs have a
   completion timestamp. Non-null submission keys are unique (256 bytes max).
+- `replay_requests` maps a unique replay key to one unique child UUID. The
+  child's immutable source supplies the parent identity.
 - `job_attempts` stores history by job and positive attempt number. Attempt
   states are running, succeeded, failed and abandoned. Completed attempts
   require a finish time. HTTP codes range from 100 to 599. Error text is
@@ -745,6 +799,20 @@ while `page.HasMore` is true. An existing job with no attempts or an offset
 past its history returns an empty page with `HasMore=false`. A missing job
 returns `ErrNotFound`.
 
+Migration 0004 adds the nullable parent reference with restricted deletion,
+a self-reference check and an immutability trigger. A partial parent index
+supports foreign-key lookups. The partial dead-letter index supplies completion
+order directly. Existing rows have no parent. As with previous migrations,
+allow for write blocking during index creation on a large table.
+
+[Replay](internal/postgres/replay.go) holds a shared row lock on the source,
+reserves the key and child ID by unique insert, then copies the task inside
+PostgreSQL. A deferred foreign key requires the child at commit. A conflicting
+insert waits for the winner and reads the committed child in a fresh
+READ COMMITTED statement. Failed transactions leave neither record. Only a
+newly committed child triggers a best-effort Redis hint. If the hint is lost
+or Redis is offline, workers discover the pending child through polling.
+
 ### Intended lifecycle
 
 Submission uses PostgreSQL time to choose pending or scheduled. The scheduler
@@ -764,7 +832,6 @@ update is exposed.
 
 ## Planned V1 architecture
 
-- Dead-letter replay remains planned.
 - The current stack uses Go's net/http, log/slog, pgx/v5, robfig/cron/v3
   and go-redis/v9. Prometheus is planned.
 

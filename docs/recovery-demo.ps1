@@ -1,4 +1,5 @@
 # Run in a new PowerShell 7 process from the repository root on Windows.
+param([switch]$Replay)
 $ErrorActionPreference = 'Stop'
 $bin = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
 $children = [Collections.Generic.List[Diagnostics.Process]]::new()
@@ -64,6 +65,38 @@ try {
     $scheduler = Start-DemoProcess scheduler
     $env:WORKER_ID = 'demo-A'
     $first = Start-DemoProcess worker
+    if ($Replay) {
+        $body = @{name='replay'; target_url="http://$env:WORKER_ALLOWLIST/test"; max_attempts=1} | ConvertTo-Json
+        $job = Invoke-RestMethod -Method Post -Uri $jobs -ContentType application/json -Body $body
+        $source = $job.id
+        $client = Wait-DemoRequest
+        $failure = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 503 Unavailable`r`nContent-Length: 0`r`nConnection: close`r`n`r`n")
+        $client.GetStream().Write($failure,0,$failure.Length)
+        $client.Dispose()
+        $dead = "http://$env:HTTP_ADDR/api/v1/dead-letter/jobs"
+        for ($i=0; $i -lt 40; $i++) {
+            if ((Invoke-RestMethod $dead).jobs.id -contains $source) { break }
+            Start-Sleep -Milliseconds 250
+        }
+        if ($i -eq 40) { throw 'Expected dead-letter job' }
+        Invoke-RestMethod "$dead/$source" | Select-Object id,status,attempt_count,last_error
+        $headers = @{'Idempotency-Key'=[guid]::NewGuid().ToString()}
+        $uri = "$dead/$source/replay"
+        $job = Invoke-RestMethod -Method Post -Uri $uri -Headers $headers -StatusCodeVariable code
+        if ($code -ne 201 -or $job.replayed_from_job_id -ne $source -or $job.id -eq $source) { throw 'Replay failed' }
+        $client = Wait-DemoRequest
+        $reply = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 204 No Content`r`nConnection: close`r`n`r`n")
+        $client.GetStream().Write($reply,0,$reply.Length)
+        $client.Dispose()
+        for ($i=0; $i -lt 40; $i++) {
+            if ((Invoke-RestMethod "$jobs/$($job.id)").status -eq 'succeeded') { break }
+            Start-Sleep -Milliseconds 250
+        }
+        $again = Invoke-RestMethod -Method Post -Uri $uri -Headers $headers -ContentType application/json -Body '{}' -StatusCodeVariable code
+        if ($code -ne 200 -or $again.id -ne $job.id -or $again.status -ne 'succeeded') { throw 'Repeat failed' }
+        $again | Select-Object id,status,attempt_count,replayed_from_job_id
+        return
+    }
     $body = @{name='crash'; target_url="http://$env:WORKER_ALLOWLIST/test"; max_attempts=2; timeout_ms=20000} | ConvertTo-Json
     $job = Invoke-RestMethod -Method Post -Uri $jobs -ContentType application/json -Body $body
     $one = Wait-DemoRequest

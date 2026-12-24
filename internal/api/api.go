@@ -15,6 +15,9 @@ import (
 )
 
 type Store interface {
+	DeadLetters(context.Context, int, int) ([]postgres.Summary, bool, error)
+	DeadLetter(context.Context, string) (job.Job, error)
+	Replay(context.Context, string, string) (job.Job, bool, error)
 	Submit(context.Context, postgres.Submission) (job.Job, bool, error)
 	Get(context.Context, string) (job.Job, error)
 	Summaries(context.Context, postgres.ListOptions) ([]postgres.Summary, bool, error)
@@ -81,12 +84,17 @@ func NewWithPublisher(store Store, scheduleStore ScheduleStore, timeout time.Dur
 	mux.HandleFunc("GET "+jobs+"/{id}", h.wrap(h.get))
 	mux.HandleFunc("POST "+jobs+"/{id}/cancel", h.wrap(h.cancel))
 	mux.HandleFunc("GET "+jobs+"/{id}/attempts", h.wrap(h.attempts))
+	const dead = "/api/v1/dead-letter/jobs"
+	mux.HandleFunc("GET "+dead, h.wrap(h.deadLetters))
+	mux.HandleFunc("GET "+dead+"/{id}", h.wrap(h.deadLetter))
+	mux.HandleFunc("POST "+dead+"/{id}/replay", h.wrap(h.replay))
 	const schedules = "/api/v1/schedules"
 	mux.HandleFunc("POST "+schedules, h.wrap(h.createSchedule))
 	mux.HandleFunc("GET "+schedules, h.wrap(h.listSchedules))
 	mux.HandleFunc("GET "+schedules+"/{id}", h.wrap(h.getSchedule))
 	mux.HandleFunc("POST "+schedules+"/{id}/disable", h.wrap(h.disableSchedule))
 	for path, allow := range map[string]string{
+		dead: "GET, HEAD", dead + "/{id}": "GET, HEAD", dead + "/{id}/replay": "POST",
 		schedules: "GET, HEAD, POST", schedules + "/{id}": "GET, HEAD", schedules + "/{id}/disable": "POST",
 		jobs: "GET, HEAD, POST", jobs + "/{id}": "GET, HEAD",
 		jobs + "/{id}/cancel": "POST", jobs + "/{id}/attempts": "GET, HEAD",

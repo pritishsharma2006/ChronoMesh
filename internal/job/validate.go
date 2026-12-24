@@ -11,6 +11,11 @@ import (
 	"unicode/utf8"
 )
 
+func ValidIdempotencyKey(key string) bool {
+	return len(key) <= 256 && utf8.ValidString(key) && strings.TrimSpace(key) != "" &&
+		!strings.ContainsRune(key, ',') && strings.IndexFunc(key, unicode.IsControl) < 0
+}
+
 func ValidWorkerID(id string) bool {
 	return len(id) > 0 && len(id) <= 128 && utf8.ValidString(id) &&
 		strings.TrimSpace(id) == id && strings.IndexFunc(id, unicode.IsControl) < 0

@@ -68,11 +68,15 @@ func (h handler) list(_ http.ResponseWriter, r *http.Request) (int, any) {
 	if err != nil {
 		return reject(failure(err))
 	}
+	return http.StatusOK, jobPage(jobs, o, more)
+}
+
+func jobPage(jobs []postgres.Summary, o pageQuery, more bool) jobList {
 	out := jobList{Jobs: make([]summary, len(jobs)), pagination: pagination{o.Limit, o.Offset, more}}
 	for i, j := range jobs {
 		out.Jobs[i] = brief(j)
 	}
-	return http.StatusOK, out
+	return out
 }
 
 func (h handler) attempts(_ http.ResponseWriter, r *http.Request) (int, any) {

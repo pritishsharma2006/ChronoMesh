@@ -11,7 +11,7 @@ and worker terminals and a controlled execution example.
 
 **Trusted deployments only.** The default listener is `127.0.0.1:8080`. There
 is no authentication, authorization or tenant isolation. Anyone with access
-can read job details and payloads, cancel jobs and create or disable schedules.
+can read job details and payloads, replay dead letters, cancel jobs and manage schedules.
 Do not expose this service publicly without authentication, authorization
 and network isolation. Any submitter can trigger HTTP requests and read
 excerpts. Avoid secrets in URLs, payloads and responses. Submission checks
@@ -27,6 +27,9 @@ at dial time. Only operators can set `WORKER_ALLOWLIST`.
 | `GET /api/v1/jobs/{id}` | 200 and a job |
 | `POST /api/v1/jobs/{id}/cancel` | 200 and the cancelled job |
 | `GET /api/v1/jobs/{id}/attempts` | 200 and a page of attempts |
+| `GET /api/v1/dead-letter/jobs` | 200 and a page of dead-letter summaries |
+| `GET /api/v1/dead-letter/jobs/{id}` | 200 and the complete dead-letter job |
+| `POST /api/v1/dead-letter/jobs/{id}/replay` | 201 and Location on creation, 200 on equivalent repeat |
 | `POST /api/v1/schedules` | 201 with the schedule and Location header |
 | `GET /api/v1/schedules` | 200 with a page of schedule summaries |
 | `GET /api/v1/schedules/{id}` | 200 with the stored schedule |
@@ -165,13 +168,101 @@ The original row is preserved. Retrying with the same key is useful if a
 connection drops before the client receives the response. This guarantee
 covers submission only.
 
+## Dead-letter inspection and replay
+
+Use `GET /api/v1/dead-letter/jobs` for a page of lightweight summaries.
+The response contains `jobs`, `limit`, `offset` and `has_more`. Ordering is
+`completed_at DESC, id DESC`. Limit defaults to 20 and accepts 1–100.
+Offset defaults to zero and accepts 0–1,000,000. Status filters, duplicate
+parameters and other query fields return 400. The ordinary jobs list keeps
+its creation-time ordering.
+
+Inspect the selected job and its attempts before replay. Check whether the
+original receiver already processed the request. Only a dead-letter job is
+eligible. An invalid UUID returns 400. Inspection returns 404 for missing or
+non-dead-letter jobs. The replay POST returns 404 for missing jobs and 409
+for existing jobs in another state.
+
+### PowerShell workflow
+
+Use an isolated instance and choose the source ID explicitly. The
+[disposable demo](../README.md#isolated-powershell-replay-demonstration)
+also exercises these operations.
+
+```powershell
+$api = 'http://127.0.0.1:8080/api/v1'
+$dead = "$api/dead-letter/jobs"
+(Invoke-RestMethod "$($dead)?limit=20&offset=0").jobs
+$source = Read-Host 'Dead-letter job ID to inspect'
+Invoke-RestMethod "$dead/$source"
+(Invoke-RestMethod "$api/jobs/$source/attempts?limit=20&offset=0").attempts
+```
+
+After resolving the cause and deciding to execute again, generate and save
+one key for this operation. Reuse it on every repeat.
+
+```powershell
+$key = [guid]::NewGuid().ToString()
+$headers = @{ 'Idempotency-Key' = $key }
+$uri = "$dead/$source/replay"
+$child = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers
+$child | Select-Object id,status,attempt_count,replayed_from_job_id
+$again = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType application/json -Body '{}'
+$again.id -eq $child.id
+(Invoke-RestMethod "$api/jobs/$($child.id)/attempts").attempts
+```
+
+Send one nonblank `Idempotency-Key` of at most 256 UTF-8 bytes without commas
+or control characters. Missing or malformed keys return 400. Send either zero
+body bytes (no content type required) or an empty JSON object with
+`Content-Type: application/json`. The replay limit is 1 KiB. Fields, task
+overrides, null, malformed JSON, multiple values and query parameters are
+rejected. Inspection accepts no query parameters on an individual ID.
+
+The first request returns HTTP 201 and `Location: /api/v1/jobs/{child-id}`.
+Example fields from the standard job response follow.
+
+```json
+{
+  "id": "00000000-0000-4000-8000-000000000002",
+  "replayed_from_job_id": "00000000-0000-4000-8000-000000000001",
+  "status": "pending",
+  "attempt_count": 0,
+  "completed_at": null,
+  "last_error": null
+}
+```
+
+The child copies name, method, target, payload, priority, timeout and retry
+policy. No submission key, attempts, errors, lease or ownership transfer.
+The source stays terminal with its history intact. A recurring occurrence
+produces an independent one-off job without `schedule_id` or `occurrence_at`.
+The schedule and source occurrence are unchanged. A child's immutable
+`replayed_from_job_id` appears in details and summaries, including after
+cancellation. Ordinary jobs omit it. Each generation references its direct
+parent. Inspect earlier generations using their ordinary job URLs.
+
+### Three idempotency boundaries
+
+- **Submission** associates a submission key with the original request snapshot.
+- **Replay** uses an independent key namespace. Same source and key return the
+  existing child in its current state with HTTP 200, even after restart. If
+  commit acknowledgement is uncertain, repeat with the same key. Reuse for
+  another dead letter returns 409 `idempotency_conflict`. A different key
+  deliberately creates a separate job.
+- **External execution** can repeat side effects. A replay has a new
+  `X-ChronoMesh-Job-ID` and fresh attempt numbers, so deduplication on the
+  original ID alone will not suppress a replay. Use a business-level key
+  across jobs if the operation requires it.
+
 ## Availability notifications
 
-After a new pending submission commits, the API makes a synchronous,
+After a new pending submission or replay commits, the API makes a synchronous,
 best-effort [Redis publication](../README.md#redis-availability-notifications)
 when enabled. This can add up to `REDIS_OPERATION_TIMEOUT` (default 500ms)
 to the response. A failed publish still returns the committed job with
-HTTP 201. Idempotent replays and scheduled submissions do not publish.
+HTTP 201. Repeated requests returning existing jobs and scheduled submissions do not publish.
+Polling discovers new replays even if Redis is down.
 The scheduler signals after it makes delayed or recurring work available.
 
 The signal contains only a version and event type. Multiple workers can wake
@@ -382,9 +473,9 @@ it and create a new schedule. There is no delete or re-enable operation.
 | 400 | `invalid_request` | Invalid input, cron, UUID, pagination or task payload |
 | 404 | `not_found` | Missing job, missing schedule or unknown API route |
 | 405 | `method_not_allowed` | See the Allow header |
-| 409 | `conflict` | State prevents cancellation |
-| 409 | `idempotency_conflict` | Changed or unverifiable keyed submission |
-| 413 | `payload_too_large` | Request body exceeds 2 MiB |
-| 415 | `unsupported_media_type` | Missing or unsupported submission content type |
+| 409 | `conflict` | State prevents cancellation or replay |
+| 409 | `idempotency_conflict` | Changed or unverifiable keyed submission, or different replay source |
+| 413 | `payload_too_large` | Body exceeds 2 MiB for submission or 1 KiB for replay |
+| 415 | `unsupported_media_type` | Missing or unsupported JSON content type |
 | 500 | `internal_error` | Unexpected failure or incomplete operation, including a deadline without confirmed database unavailability |
 | 503 | `database_unavailable` | Database connection failure or explicit unavailability signal |

@@ -55,6 +55,7 @@ type Job struct {
 	ScheduledAt                time.Time
 	AttemptCount               int32
 	IdempotencyKey, ScheduleID *string
+	ReplayedFromJobID          *string
 	OccurrenceAt               *time.Time
 	WorkerID, ClaimToken       *string
 	LeaseExpiresAt             *time.Time

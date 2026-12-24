@@ -10,9 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/pritishsharma2006/ChronoMesh/internal/job"
@@ -27,7 +25,7 @@ func submission(w http.ResponseWriter, r *http.Request, timeout time.Duration) (
 	var in postgres.Submission
 	if values := r.Header.Values("Idempotency-Key"); len(values) > 0 {
 		key := values[0]
-		if len(values) != 1 || strings.TrimSpace(key) == "" || len(key) > 256 || !utf8.ValidString(key) || strings.ContainsAny(key, ",") || strings.IndexFunc(key, unicode.IsControl) >= 0 {
+		if len(values) != 1 || !job.ValidIdempotencyKey(key) {
 			return in, invalid("provide one nonblank Idempotency-Key of at most 256 bytes without commas or controls")
 		}
 		in.IdempotencyKey = &key

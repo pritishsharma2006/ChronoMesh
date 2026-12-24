@@ -57,7 +57,7 @@ func TestPostgres(t *testing.T) {
 	}
 	var count int
 	must(t, pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&count))
-	if count != 3 {
+	if count != 4 {
 		t.Fatal("unexpected migration count")
 	}
 	failed := fstest.MapFS{"migrations/9999_bad.sql": {Data: []byte("CREATE TABLE rollback_probe(id int); SELECT 1/0;")}}

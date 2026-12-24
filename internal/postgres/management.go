@@ -77,21 +77,28 @@ type Summary struct {
 	Priority, AttemptCount, MaxAttempts int32
 	ScheduledAt, CreatedAt, UpdatedAt   time.Time
 	CompletedAt                         *time.Time
+	ReplayedFromJobID                   *string
 }
+
+const summarySQL = `SELECT id::text,name,status,priority,attempt_count,max_attempts,scheduled_at,
+ created_at,updated_at,completed_at,replayed_from_job_id::text FROM jobs`
 
 // Summaries keeps payloads, URLs and errors out of the page query.
 func (r *Jobs) Summaries(ctx context.Context, o ListOptions) ([]Summary, bool, error) {
 	if !ValidPage(o.Limit, o.Offset) || o.Status != "" && !o.Status.Valid() {
 		return nil, false, ErrInvalid
 	}
-	sql := `SELECT id::text,name,status,priority,attempt_count,max_attempts,scheduled_at,
- created_at,updated_at,completed_at FROM jobs`
+	sql := summarySQL
 	args := []any{o.Limit + 1, o.Offset}
 	if o.Status != "" {
 		sql += " WHERE status=$3"
 		args = append(args, o.Status)
 	}
-	rows, err := r.pool.Query(ctx, sql+" ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2", args...)
+	return r.summaryPage(ctx, o.Limit, sql+" ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2", args...)
+}
+
+func (r *Jobs) summaryPage(ctx context.Context, limit int, query string, args ...any) ([]Summary, bool, error) {
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, false, classify(err)
 	}
@@ -99,5 +106,5 @@ func (r *Jobs) Summaries(ctx context.Context, o ListOptions) ([]Summary, bool, e
 	if err != nil {
 		return nil, false, classify(err)
 	}
-	return items[:min(len(items), o.Limit)], len(items) > o.Limit, nil
+	return items[:min(len(items), limit)], len(items) > limit, nil
 }

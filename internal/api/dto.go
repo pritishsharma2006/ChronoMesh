@@ -23,16 +23,17 @@ type submitRequest struct {
 }
 
 type summary struct {
-	ID           string        `json:"id"`
-	Name         string        `json:"name"`
-	Status       job.JobStatus `json:"status"`
-	Priority     int32         `json:"priority"`
-	AttemptCount int32         `json:"attempt_count"`
-	MaxAttempts  int32         `json:"max_attempts"`
-	ScheduledAt  time.Time     `json:"scheduled_at"`
-	CreatedAt    time.Time     `json:"created_at"`
-	UpdatedAt    time.Time     `json:"updated_at"`
-	CompletedAt  *time.Time    `json:"completed_at"`
+	ReplayedFromJobID *string       `json:"replayed_from_job_id,omitempty"`
+	ID                string        `json:"id"`
+	Name              string        `json:"name"`
+	Status            job.JobStatus `json:"status"`
+	Priority          int32         `json:"priority"`
+	AttemptCount      int32         `json:"attempt_count"`
+	MaxAttempts       int32         `json:"max_attempts"`
+	ScheduledAt       time.Time     `json:"scheduled_at"`
+	CreatedAt         time.Time     `json:"created_at"`
+	UpdatedAt         time.Time     `json:"updated_at"`
+	CompletedAt       *time.Time    `json:"completed_at"`
 }
 
 type jobResponse struct {
@@ -84,14 +85,14 @@ func utc(t *time.Time) *time.Time {
 }
 
 func brief(j postgres.Summary) summary {
-	return summary{ID: j.ID, Name: j.Name, Status: j.Status, Priority: j.Priority, AttemptCount: j.AttemptCount,
+	return summary{ReplayedFromJobID: j.ReplayedFromJobID, ID: j.ID, Name: j.Name, Status: j.Status, Priority: j.Priority, AttemptCount: j.AttemptCount,
 		MaxAttempts: j.MaxAttempts, ScheduledAt: j.ScheduledAt.UTC(), CreatedAt: j.CreatedAt.UTC(),
 		UpdatedAt: j.UpdatedAt.UTC(), CompletedAt: utc(j.CompletedAt)}
 }
 
 func detail(j job.Job) jobResponse {
 	return jobResponse{ScheduleID: j.ScheduleID, OccurrenceAt: utc(j.OccurrenceAt),
-		summary: brief(postgres.Summary{ID: j.ID, Name: j.Name, Status: j.Status, Priority: j.Priority,
+		summary: brief(postgres.Summary{ReplayedFromJobID: j.ReplayedFromJobID, ID: j.ID, Name: j.Name, Status: j.Status, Priority: j.Priority,
 			AttemptCount: j.AttemptCount, MaxAttempts: j.MaxAttempts, ScheduledAt: j.ScheduledAt, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt, CompletedAt: j.CompletedAt}),
 		TargetURL: j.TargetURL, Method: j.Method, Payload: j.Payload, InitialBackoffMS: j.InitialBackoffMS,
 		MaxBackoffMS: j.MaxBackoffMS, TimeoutMS: j.TimeoutMS, LastError: j.LastError,
