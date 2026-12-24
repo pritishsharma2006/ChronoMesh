@@ -103,7 +103,8 @@ PostgreSQL compares the requested timestamp with its clock during insertion.
 Future jobs start as `scheduled`. Omitted, past and due times start as `pending`.
 The scheduler promotes due jobs on its next available pass. Without a scheduler,
 they remain scheduled until an instance starts. The original eligibility time
-survives promotion.
+survives promotion. A subsequent retry replaces `scheduled_at` with its
+next eligibility time. Idempotency checks still use the original request.
 
 Example request
 
@@ -192,11 +193,28 @@ key. No ownership secrets, custom headers or stored credentials are sent.
 | Outcome | Job | Attempt |
 | --- | --- | --- |
 | HTTP 200–299 with a successful bounded read | succeeded | succeeded |
-| Redirect, other HTTP status, policy rejection, transport error, read failure, timeout or interruption | dead_letter | failed |
+| Retryable failure with attempts remaining | retry_wait | failed |
+| Permanent failure or exhausted retry budget | dead_letter | failed |
 
-Workers neither follow redirects nor retry requests. A confirmed failure is
-terminal even when `max_attempts` has capacity. CP-10 will add retry-aware
-transitions. The persisted timeout (default five minutes) remains absolute.
+The [classification matrix and PowerShell examples](../README.md#automatic-retries)
+cover automatic retries. HTTP 408, 425, 429, 500, 502, 503 and 504 qualify.
+Other non-2xx statuses are permanent, including redirects. Workers never
+follow redirects. DNS, connection, read, timeout, interruption and insufficient
+lease budget failures qualify while ownership remains valid. A known non-2xx
+status takes precedence. Invalid tasks, policy violations and TLS failures
+are permanent.
+
+For failed attempt n the capped delay is the smaller of `max_backoff_ms` and
+`initial_backoff_ms × 2^(n−1)`. Equal jitter selects an integer millisecond
+from half that value rounded up through the full value, inclusive. PostgreSQL
+stores the resulting `scheduled_at` once. Inspect `GET /api/v1/jobs?status=retry_wait`
+or the individual job for eligibility. The scheduler promotes due jobs to
+pending even without Redis. Waiting jobs have null `completed_at` and can
+be cancelled with `POST /api/v1/jobs/{id}/cancel`. Promotion preserves the
+count. Only claiming creates another attempt. Abandoned and failed attempts
+consume the same budget. Repeated requests can repeat side effects.
+
+The persisted timeout (default five minutes) remains absolute per attempt.
 [Worker heartbeats](../README.md#deadlines-results-and-shutdown) renew a
 running attempt's PostgreSQL lease (default 30 seconds) without changing
 its number, start time or timeout. Redis connectivity is irrelevant to renewal.
@@ -234,7 +252,7 @@ Errors use fixed categories such as `http_status`, `timeout`, `response_read`
 and `network_policy` within 4096 bytes. The job's `last_error` records the
 category on failure and clears on success.
 
-The terminal job and attempt commit together only if the running ownership
+The job transition and attempt result commit together only if the running ownership
 and lease are still valid. An interrupted request may already have affected
 the receiver. Lost ownership or uncertain persistence may leave a running
 job until the scheduler recovers it. Stable headers and database checks cannot ensure

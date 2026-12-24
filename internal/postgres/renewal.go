@@ -37,7 +37,7 @@ func (r *Jobs) RenewLease(ctx context.Context, c ClaimedJob, lease time.Duration
 	var result LeaseRenewal
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		var locked int
-		if err := tx.QueryRow(ctx, lockOwnershipSQL, c.JobID, c.WorkerID, c.ClaimToken, c.AttemptNumber, c.AttemptID).Scan(&locked); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT 1"+lockOwnershipSQL, c.JobID, c.WorkerID, c.ClaimToken, c.AttemptNumber, c.AttemptID).Scan(&locked); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, renewSQL, c.JobID, lease.Milliseconds()).Scan(&result.RenewedAt, &result.LeaseExpiresAt)

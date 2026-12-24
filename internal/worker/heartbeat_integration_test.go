@@ -186,7 +186,7 @@ func TestPostgresHeartbeatHTTP(t *testing.T) {
 	if receive(stopped) != timed {
 		t.Fatal("timeout cancellation")
 	}
-	failed := waitState(timed, job.DeadLetter)
+	failed := waitState(timed, job.RetryWait)
 	if failed.LastError == nil || *failed.LastError != "timeout" || history(timed).Status != job.AttemptFailed {
 		t.Fatal("timeout")
 	}

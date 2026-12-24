@@ -65,8 +65,8 @@ func TestPostgresWorkerEndToEnd(t *testing.T) {
 	}
 	immediate := submit("immediate", "/ok", "")
 	delayed := submit("delayed", "/ok", `,"scheduled_at":"2099-01-01T00:00:00Z"`)
-	submit("failure", "/failure", "")
-	submit("timeout", "/timeout", `,"timeout_ms":300`)
+	submit("failure", "/failure", `,"max_attempts":1`)
+	submit("timeout", "/timeout", `,"timeout_ms":300,"max_attempts":1`)
 	schedule := read[scheduleResponse](t, request(h, "POST", "/api/v1/schedules", fmt.Sprintf(`{"name":"recurring","target_url":%q,"cron_expression":"* * * * *"}`, service.URL+"/ok")), 201)
 	if delayed.Status != job.Scheduled || immediate.Status != job.Pending {
 		t.Fatal("submission")

@@ -18,7 +18,15 @@ func (f fake) RecoverExpiredJobs(ctx context.Context, n int) (RecoveryResult, er
 	return f.recovery(ctx, n)
 }
 
+func (f fake) PromoteDueRetries(ctx context.Context, n int) (int64, error) {
+	if f.retry == nil {
+		return 0, nil
+	}
+	return f.retry(ctx, n)
+}
+
 type fake struct {
+	retry       func(context.Context, int) (int64, error)
 	recovery    func(context.Context, int) (RecoveryResult, error)
 	promote     func(context.Context, int) (int64, error)
 	materialize func(context.Context, int) (Result, error)

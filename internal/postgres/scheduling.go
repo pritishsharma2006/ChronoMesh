@@ -27,6 +27,34 @@ func (r *Schedules) PromoteDue(ctx context.Context, limit int) (int64, error) {
 	return tag.RowsAffected(), classify(err)
 }
 
+// Retry promotion has its own batch so delayed jobs cannot consume its limit.
+const promoteRetriesSQL = `WITH due AS (
+ SELECT id FROM jobs WHERE status='retry_wait' AND scheduled_at<=statement_timestamp()
+ AND attempt_count<max_attempts AND worker_id IS NULL AND claim_token IS NULL AND lease_expires_at IS NULL
+ ORDER BY scheduled_at,id LIMIT $1 FOR UPDATE SKIP LOCKED
+)
+UPDATE jobs j SET status='pending',updated_at=statement_timestamp()
+FROM due WHERE j.id=due.id AND j.status='retry_wait'`
+
+func (r *Schedules) PromoteDueRetries(ctx context.Context, limit int) (int64, error) {
+	if limit < 1 || limit > 1000 {
+		return 0, ErrInvalid
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	tag, err := r.pool.Exec(ctx, promoteRetriesSQL, limit)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return 0, classify(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 const candidatesSQL = `SELECT id::text,next_run_at FROM recurring_schedules AS s
  WHERE enabled AND next_run_at<=now()
  ORDER BY next_run_at,s.id LIMIT $1 FOR UPDATE SKIP LOCKED`

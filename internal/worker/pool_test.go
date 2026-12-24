@@ -28,8 +28,8 @@ func (s testStore) RenewLease(ctx context.Context, c postgres.ClaimedJob, d time
 func (s testStore) Claim(ctx context.Context, _ string, n int, _ time.Duration) ([]postgres.ClaimedJob, error) {
 	return s.claim(ctx, n)
 }
-func (s testStore) Complete(ctx context.Context, _ postgres.ClaimedJob, r job.ExecutionResult) error {
-	return s.complete(ctx, r)
+func (s testStore) CompleteWithDecision(ctx context.Context, c postgres.ClaimedJob, r job.ExecutionResult) (job.Completion, error) {
+	return c.RetryPolicy.Decide(c.AttemptNumber, r), s.complete(ctx, r)
 }
 
 type execFunc func(context.Context, postgres.ClaimedJob) job.ExecutionResult

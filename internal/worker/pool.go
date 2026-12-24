@@ -15,7 +15,7 @@ import (
 type Store interface {
 	RenewLease(context.Context, postgres.ClaimedJob, time.Duration) (postgres.LeaseRenewal, error)
 	Claim(context.Context, string, int, time.Duration) ([]postgres.ClaimedJob, error)
-	Complete(context.Context, postgres.ClaimedJob, job.ExecutionResult) error
+	CompleteWithDecision(context.Context, postgres.ClaimedJob, job.ExecutionResult) (job.Completion, error)
 }
 
 type Executor interface {
@@ -171,13 +171,15 @@ func process(poll, work, cleanup context.Context, store Store, executor Executor
 	limit := earlier(now.Add(10*time.Second), ownershipEnd)
 	ctx, cancel := context.WithDeadline(cleanup, limit)
 	defer cancel()
-	err := store.Complete(ctx, c, result)
+	persist := time.Now()
+	decision, err := store.CompleteWithDecision(ctx, c, result)
+	log = log.With("completion_duration", time.Since(persist))
 	switch {
 	case errors.Is(err, postgres.ErrOwnershipLost):
 		log.Warn("ownership lost")
 	case err != nil:
 		log.Error("completion unconfirmed")
 	default:
-		log.Info("execution recorded")
+		log.Info("execution recorded", "job_status", decision.Status, "retry_delay_ms", decision.DelayMS, "remaining_attempts", decision.Remaining)
 	}
 }

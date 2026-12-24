@@ -7,17 +7,17 @@ in their own HTTP handlers.
 
 ## Status
 
-CP-09 adds automatic recovery of expired worker leases with
+CP-10 adds durable retries with capped exponential backoff, equal jitter and
 [optional Redis wakeups](#redis-availability-notifications). Three independent Go processes use
 PostgreSQL 17 as the source of truth. The API accepts and manages jobs and
 [recurring schedules](docs/api.md#recurring-schedules). The scheduler promotes
-delayed jobs, materializes due occurrences and recovers expired attempts. Workers [claim jobs](#atomic-job-claiming),
+delayed jobs and retries, materializes due occurrences and recovers expired attempts. Workers [claim jobs](#atomic-job-claiming),
 execute requests and persist outcomes. All three validate configuration, run
 migrations and log JSON. Redis is optional.
 
 **Use only with trusted submitters.** The API has no authentication or
 authorization. Keep it isolated. Adding a worker enables outbound HTTP for
-existing pending jobs as well as new submissions. Ordinary HTTP failures remain terminal until CP-10.
+existing pending jobs as well as new submissions. A retry may repeat an external side effect.
 
 ## Run locally
 
@@ -50,8 +50,8 @@ go run ./cmd/worker
 ### Controlled local execution
 
 Use an isolated development database with no unrelated pending jobs. Start
-a dedicated test receiver in terminal 4 with Python 3. It returns a fixed
-response without exposing files or logging request data.
+a dedicated test receiver in terminal 4 with Python 3. It returns 200 by
+default and simulates failures on the two retry demonstration paths.
 
 ```powershell
 @'
@@ -59,7 +59,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class Receiver(BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        self.send_response(200)
+        attempt = int(self.headers.get("X-ChronoMesh-Attempt", "1"))
+        failed = self.path == "/exhaust" or (self.path == "/temporary" and attempt < 3)
+        self.send_response(503 if failed else 200)
         self.end_headers()
         self.wfile.write(b"received")
     def log_message(self, *args):
@@ -143,7 +145,7 @@ listening if PostgreSQL or migrations fail.
 | Setting | Default | Accepted values |
 | --- | --- | --- |
 | `SCHEDULER_POLL_INTERVAL` | 1s | 10ms through 1h between passes |
-| `SCHEDULER_BATCH_SIZE` | 100 | 1–1000 delayed jobs and independently up to that many schedules per pass |
+| `SCHEDULER_BATCH_SIZE` | 100 | 1–1000 per phase for delayed jobs, due retries and recurring schedules |
 | `RECOVERY_BATCH_SIZE` | 100 | 1–1000 expired attempts per scheduler pass |
 | `SCHEDULER_OPERATION_TIMEOUT` | 10s | 10ms through 5m for each phase, including its whole batch |
 
@@ -161,6 +163,8 @@ continues from PostgreSQL without any in-memory schedule recovery.
   `scheduled_at`. A bounded update uses row locks with `SKIP LOCKED`, ordered
   by due time and UUID. It preserves the original time and leaves cancelled
   jobs, retries and other states untouched.
+- **Retries** have a separate bounded promotion phase after delayed jobs.
+  The two queues cannot consume each other's batch limit.
 - **Recurring jobs** follow [five-field UTC cron](docs/api.md#recurring-schedules).
   Each pass selects enabled, due schedules by next run time and UUID. Each
   occurrence has its own transaction. The scheduler locks the schedule again,
@@ -409,14 +413,15 @@ After HTTP, [`Jobs.Complete`](internal/postgres/completion.go) locks the
 matching running job and attempt, checking both IDs, worker, token and
 attempt number. PostgreSQL samples its clock after locking and rejects
 expired ownership. Duplicate or stale completion returns `ErrOwnershipLost`.
-Both rows receive the same completion time in one transaction. The job
+The job update and attempt completion use the same timestamp. Only terminal
+jobs receive a completion time. The job
 clears its owner, token and lease. The attempt retains historical credentials.
 The count and original submission and occurrence identities stay unchanged.
 An attempt update failure or unexpected row count rolls back the transaction.
 
-Success records `succeeded` and clears the job error. **Until CP-10 every
-confirmed execution failure goes directly to `dead_letter` with a `failed` attempt**, even when
-attempts remain. There is no retry scheduling. A completion error is logged
+Success records `succeeded` and clears the job error. Failure records a
+`failed` attempt and applies the [retry policy](#automatic-retries).
+A completion error is logged
 without replaying the HTTP operation. A lost commit acknowledgement can mean
 the result was stored. Otherwise the job may stay running past lease expiry
 until a scheduler recovers it.
@@ -430,10 +435,102 @@ deadline. The process waits for slots to exit before closing resources.
 Cancelling a request cannot undo an external effect. Downstream handlers
 should deduplicate using the stable job ID. No exactly-once guarantee applies.
 
+## Automatic retries
+
+The worker makes one request per execution attempt. During completion,
+PostgreSQL locks the current job and attempt. The [policy](internal/job/retry.go)
+uses the locked attempt count and retry settings. Both the failed attempt
+and the job's next state commit together. A stale owner cannot schedule a
+retry. Unknown or malformed results are rejected before persistence.
+
+| Outcome | Policy |
+| --- | --- |
+| Intact HTTP 200–299 | Succeed, even on the last attempt |
+| HTTP 408, 425, 429, 500, 502, 503, 504 | Retry within budget |
+| Other non-2xx responses, including redirects, 501, 505 and all other 5xx | Permanent failure |
+| `dns_failure`, `connection_failure`, `response_read`, `timeout`, `interrupted` | Retry within budget |
+| `insufficient_lease` | Retry if ownership still permits completion. Claim latency may be temporary. |
+| `invalid_task` (including unsupported methods), `network_policy`, `tls_failure` | Permanent failure |
+| Ownership loss or unconfirmed database write | No worker retry decision. PostgreSQL state governs subsequent recovery. |
+
+A known non-2xx status takes precedence over a later read error, interruption
+or timeout. A failed read of a 2xx response can trigger a retry. Workers
+never follow redirects or apply `Retry-After`.
+
+### Timing and attempt budget
+
+`max_attempts` defaults to 3 and includes the first claim. Permanent failures
+and failures at the limit go directly to `dead_letter`. For retryable
+failure at attempt number **n** with capacity left, calculate in milliseconds.
+
+```text
+B = min(max_backoff_ms, initial_backoff_ms × 2^(n−1))
+delay = uniform integer from max(1, ceil(B/2)) through B, inclusive
+scheduled_at = PostgreSQL completion time + delay
+```
+
+The implementation checks the cap before doubling, including at attempt
+100. Initial and maximum backoff default to 1,000 and 60,000 ms. With those
+defaults the first two windows are 500–1,000 and 1,000–2,000 ms. A base of
+1 ms always yields 1 ms. Equal jitter spreads simultaneous failures across
+a window to reduce synchronized requests when a dependency recovers.
+
+The job enters `retry_wait` with cleared ownership, a stable `last_error` and
+null `completed_at`. The sampled time is stored once. It survives restarts
+and replaces the previous eligibility timestamp, preserving submission
+identity, idempotency key and recurring `occurrence_at`. Each scheduler
+promotes due retries in eligibility and UUID order using PostgreSQL time and
+`FOR UPDATE SKIP LOCKED`. A pass publishes at most one best-effort Redis hint
+for all committed pending work. Entering `retry_wait` generates no hint.
+Polling discovers promoted jobs even during Redis outages. Scheduler cadence,
+backlog and available workers can postpone execution beyond the due time.
+
+Cancellation can win while waiting or pending. A running claim returns HTTP
+409 on cancellation. Only a new claim consumes another attempt and assigns a
+new token. An expired running attempt is instead abandoned and recovered
+immediately if capacity remains. Failed and abandoned attempts share one
+budget. For example, a failed first attempt and abandoned second leave one
+claim at the default limit.
+
+**Repeated HTTP requests can repeat external effects.** A timeout can occur
+after the receiver acts. Deduplicate by the stable `X-ChronoMesh-Job-ID`
+across attempts, including after a crash.
+
+### Verify retries in PowerShell
+
+Run the API, scheduler, allowlisted worker and [controlled local receiver](#controlled-local-execution)
+as above. Submit one job that succeeds on its third request and another that
+always returns 503.
+
+```powershell
+$jobs = 'http://127.0.0.1:8080/api/v1/jobs'
+foreach ($path in 'temporary', 'exhaust') {
+    $body = @{
+        name = $path
+        target_url = "http://127.0.0.1:9099/$path"
+        max_attempts = 3
+        initial_backoff_ms = 1000
+        max_backoff_ms = 1500
+    } | ConvertTo-Json
+    $job = Invoke-RestMethod $jobs -Method Post -ContentType application/json -Body $body
+    $uri = "$jobs/$($job.id)"
+    for ($i = 0; $i -lt 60; $i++) {
+        $current = Invoke-RestMethod $uri
+        if ($current.status -in 'succeeded','dead_letter') { break }
+        Start-Sleep -Milliseconds 500
+    }
+    $current | Select-Object name,status,attempt_count,scheduled_at
+    (Invoke-RestMethod "$uri/attempts").attempts | Format-Table attempt_number,status,http_status
+}
+```
+
+Expect `503 → 503 → 200` and `succeeded` for the first job, then three
+503 responses and `dead_letter` for the second.
+
 ## Automatic crash recovery
 
-On startup and after every polling delay, each scheduler promotes delayed jobs,
-materializes due schedules and runs one recovery batch. Each phase receives
+On startup and after every polling delay, each scheduler promotes delayed jobs
+and due retries, materializes due schedules and runs one recovery batch. Each phase receives
 a fresh `SCHEDULER_OPERATION_TIMEOUT` (default 10s). A phase failure still
 allows the others to run before the existing scheduler backoff. Recovery
 works with every worker offline. Restarting a scheduler resumes from the
@@ -479,8 +576,7 @@ after a side effect or after a response but before completion commits.
 The next attempt may repeat the request. A stale worker cannot renew or
 complete a replacement attempt. Its remote handler may still run. Use
 `X-ChronoMesh-Job-ID` as a downstream idempotency key and record it atomically
-with the effect where possible. A confirmed HTTP failure still goes directly
-to dead letter. CP-10 will address ordinary retries.
+with the effect where possible. Confirmed failures follow the [retry policy](#automatic-retries).
 
 ### Demonstrate a crash in PowerShell
 
@@ -654,14 +750,13 @@ returns `ErrNotFound`.
 Submission uses PostgreSQL time to choose pending or scheduled. The scheduler
 promotes due scheduled jobs to pending. Cancellation is available for pending,
 scheduled and retry_wait. Internal claiming changes pending to running.
-Completion changes running to succeeded or dead_letter. Transitions
-into and out of retry_wait remain planned.
+Completion changes running to succeeded, retry_wait or dead_letter.
 
 | From | Possible next states |
 | --- | --- |
 | scheduled | pending, cancelled |
 | pending | running, cancelled |
-| running | succeeded, pending (expired lease), retry_wait (planned), dead_letter |
+| running | succeeded, pending (expired lease), retry_wait, dead_letter |
 | retry_wait | pending, cancelled |
 
 Succeeded, dead_letter and cancelled are terminal. No unrestricted status
@@ -669,7 +764,7 @@ update is exposed.
 
 ## Planned V1 architecture
 
-- Future checkpoints add retry backoff with jitter and dead-letter replay.
+- Dead-letter replay remains planned.
 - The current stack uses Go's net/http, log/slog, pgx/v5, robfig/cron/v3
   and go-redis/v9. Prometheus is planned.
 
