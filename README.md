@@ -840,8 +840,21 @@ update is exposed.
 
 ## Planned V1 architecture
 
-- The current stack uses Go's net/http, log/slog, pgx/v5, robfig/cron/v3
-  and go-redis/v9. Prometheus is planned.
+- The current stack uses Go's net/http, log/slog, pgx/v5, robfig/cron/v3,
+  go-redis/v9 and the Prometheus Go client.
+
+## Reliability verification
+
+The [CP-13 reliability suite](docs/reliability.md) exercised two APIs, two
+schedulers and four worker processes against disposable PostgreSQL and Redis.
+All three local seeds matched the expected 516 job outcomes and 571 persisted
+attempts per seed. Five independent claiming trials also passed with 1,008
+jobs each. These checks include worker crashes, database restart, Redis loss
+and a dropped commit acknowledgement. External effects can repeat.
+
+Run `pwsh -NoProfile -File ./docs/reliability-demo.ps1` from the repository
+root with Docker Desktop running Linux containers. The extended suite uses
+a private Compose project without publishing host ports.
 
 ## Development checks
 

@@ -1,0 +1,8 @@
+global:
+  scrape_interval: 1s
+  scrape_timeout: 900ms
+scrape_configs:
+  - job_name: reliability
+    static_configs:
+      - targets: ["runner:9110", "runner:9111", "runner:9120", "runner:9121",
+                  "runner:9130", "runner:9131", "runner:9132", "runner:9133"]

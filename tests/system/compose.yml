@@ -1,0 +1,31 @@
+# This project never publishes host ports. The test runner has no Docker socket.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: chronomesh_test
+      POSTGRES_PASSWORD: ${CM_TEST_SECRET:?required}
+      PGDATA: /tmp/cm13-data
+    tmpfs: [/var/lib/postgresql/data]
+  cache:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", ""]
+    tmpfs: [/data]
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    tmpfs: ["/prometheus:uid=65534"]
+  runner:
+    image: python:3.13-alpine
+    user: "65534"
+    init: true
+    entrypoint: ["/app/system.test", "-test.v", "-test.timeout=12m"]
+    environment:
+      TEST_DATABASE_URL: postgres://postgres:${CM_TEST_SECRET:?required}@db:5432/chronomesh_test?sslmode=disable
+      CM_STRESS: "1"
+    volumes:
+      - ${CM_TEST_DIR:?required}/bin:/app:ro
+      - ${CM_TEST_DIR:?required}/control:/control
+networks:
+  default:
+    internal: true

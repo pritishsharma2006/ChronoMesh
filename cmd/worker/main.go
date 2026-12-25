@@ -59,7 +59,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		}
 		return err
 	}
-	defer pool.Close()
+	defer postgres.CloseAtExit(ctx, pool.Close, cfg.ShutdownTimeout, logger)()
 	err = postgres.Migrate(startup, pool)
 	cancel()
 	if ctx.Err() != nil {
