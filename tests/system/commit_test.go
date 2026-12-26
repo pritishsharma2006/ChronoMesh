@@ -1,10 +1,13 @@
 package system
 
 import (
+	"bufio"
 	"context"
+	"encoding/binary"
 	"io"
 	"log/slog"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,24 +28,57 @@ import (
 type lostAck struct {
 	net.Conn
 	armed, observed *atomic.Bool
-	committing      atomic.Bool
+	mu              sync.Mutex
+	reader          *bufio.Reader
+	remaining       int
+	dropped         bool
 }
 
-func (c *lostAck) Write(p []byte) (int, error) {
-	if c.armed.Load() && string(p) == "Q\x00\x00\x00\x0bcommit\x00" {
-		c.committing.Store(true)
-	}
-	return c.Conn.Write(p)
-}
 func (c *lostAck) Read(p []byte) (int, error) {
-	if !c.committing.Load() {
-		return c.Conn.Read(p)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dropped {
+		return 0, net.ErrClosed
 	}
-	var msg [12]byte
-	_, err := io.ReadFull(c.Conn, msg[:])
-	c.observed.Store(err == nil && string(msg[:]) == "C\x00\x00\x00\x0bCOMMIT\x00")
-	c.Conn.Close()
-	return 0, io.ErrUnexpectedEOF
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if c.reader == nil {
+		c.reader = bufio.NewReader(c.Conn)
+	}
+	if c.remaining == 0 {
+		// Plaintext backend frames have a type and a length including the
+		// length field itself. Never forward bytes from the next frame.
+		header, err := c.reader.Peek(5)
+		if err != nil {
+			return 0, err
+		}
+		size := int32(binary.BigEndian.Uint32(header[1:]))
+		if size < 4 {
+			return 0, io.ErrUnexpectedEOF
+		}
+		// The sole worker arms after its claim. The completion transaction
+		// is the only subsequent commit. Its server tag is authoritative
+		// regardless of how the client wrote the query.
+		if c.armed.Load() && header[0] == 'C' && size == 11 {
+			frame, err := c.reader.Peek(12)
+			if err != nil {
+				return 0, err
+			}
+			if string(frame[5:]) == "COMMIT\x00" {
+				// pgx may drain the socket during asynchronous cleanup.
+				// Publish once before closing and never expose buffered bytes.
+				c.observed.Store(true)
+				c.dropped = true
+				c.Conn.Close()
+				return 0, io.ErrUnexpectedEOF
+			}
+		}
+		c.remaining = int(size) + 1
+	}
+	n, err := c.reader.Read(p[:min(len(p), c.remaining)])
+	c.remaining -= n
+	return n, err
 }
 
 type onceExecutor struct {

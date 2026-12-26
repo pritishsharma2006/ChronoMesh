@@ -27,6 +27,16 @@ migrations and log JSON. Redis is optional.
 authorization. Keep it isolated. Adding a worker enables outbound HTTP for
 existing pending jobs as well as new submissions. A retry may repeat an external side effect.
 
+## Local performance
+
+Five warm 1,000-job bursts on a single 16-logical-CPU Docker host reached a
+median **547.71 durable successes/s** from first submission through drain
+(range 535.29–553.72). One eight-slot worker called a loopback receiver with
+a 10 ms delay, using PostgreSQL 17 and Redis 7. At 100 submissions/s over
+ten seconds, median P95 submission-to-commit latency was 20.83 ms.
+See [workloads, measurements and reproduction instructions](docs/benchmarks.md)
+for the different timing boundaries and limitations.
+
 ## Run locally
 
 Use Go 1.25.5 or a compatible newer toolchain and PostgreSQL 17. The following

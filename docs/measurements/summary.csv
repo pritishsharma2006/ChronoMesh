@@ -1,0 +1,396 @@
+case,metric,n,minimum,median,maximum,span
+demo 1x8 delay=10 poll=100 batch=100 redis=True normal,successful/s,1,5.66498,5.66498,5.66498,0.0
+demo 1x8 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,1,3.482855,3.482855,3.482855,0.0
+demo 1x8 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,1,527.494706,527.494706,527.494706,0.0
+demo 1x8 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,1,513.063706,513.063706,513.063706,0.0
+demo 1x8 delay=10 poll=100 batch=100 redis=True normal,scheduledPromotion P95 ms,1,9.8,9.8,9.8,0.0
+demo 1x8 delay=10 poll=100 batch=100 redis=True normal,retry_waitPromotion P95 ms,1,47.837,47.837,47.837,0.0
+api 1x8 delay=10 poll=100 batch=100 redis=True normal,accepted/s,5,3943.306468,5297.739026,5503.43824,1560.131772
+api 1x8 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,3.675184,3.845284,7.290676,3.615492
+backlog 1x8 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,512.339591,541.665989,546.50748,34.167888
+combined 1x8 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,535.293403,547.711919,553.724781,18.431378
+combined 1x8 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.093709,4.265658,4.901888,0.808179
+combined 1x8 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,1523.29403,1534.450749,1571.628956,48.334926
+combined 1x8 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,1511.11803,1521.775749,1559.093956,47.975926
+sustained 1x8 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,99.667724,99.881335,99.888096,0.220372
+sustained 1x8 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,2.540384,2.725153,3.082952,0.542568
+sustained 1x8 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,18.748525,20.826529,40.462876,21.714351
+sustained 1x8 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,4.282069,5.642748,24.947806,20.665737
+scale 1x8 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,490.120671,521.461096,537.201681,47.08101
+scale 1x8 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.775256,5.696116,6.252183,1.476927
+scale 1x8 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,252.661741,254.660317,273.689537,21.027796
+scale 1x8 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,240.466741,241.659317,261.318703,20.851962
+fixed 1x8 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,512.017397,517.517314,537.999337,25.98194
+fixed 1x8 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.199146,4.623884,4.808918,0.609772
+fixed 1x8 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,248.873446,260.426098,265.421466,16.54802
+fixed 1x8 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,236.394446,247.630098,252.563466,16.16902
+scale 2x8 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,463.58643,905.855538,944.23249,480.64606
+scale 2x8 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.343169,4.420229,16.131282,11.788113
+scale 2x8 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,129.668565,132.029972,207.155415,77.48685
+scale 2x8 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,117.434565,119.210972,189.295659,71.861094
+fixed 2x4 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,527.578815,534.730661,538.454894,10.876079
+fixed 2x4 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.754322,5.295817,6.044993,1.290671
+fixed 2x4 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,245.407507,248.041763,253.535588,8.128081
+fixed 2x4 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,232.923414,235.692763,241.497588,8.574174
+scale 4x8 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,1067.628443,1237.692607,1289.005643,221.3772
+scale 4x8 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.329477,4.881411,5.486358,1.156881
+scale 4x8 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,83.287715,95.375155,104.812881,21.525166
+scale 4x8 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,70.05734,81.935155,91.667485,21.610145
+fixed 4x2 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,309.44759,514.771131,535.916653,226.469063
+fixed 4x2 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.39477,5.924925,17.890463,13.495693
+fixed 4x2 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,248.175779,248.918924,353.027279,104.8515
+fixed 4x2 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,235.472779,236.371623,334.720279,99.2475
+scale 8x8 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,1127.672906,1356.435602,1375.383116,247.71021
+scale 8x8 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.886472,6.89435,24.085965,19.199493
+scale 8x8 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,75.952306,82.414011,97.028167,21.075861
+scale 8x8 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,48.818401,61.465837,68.858716,20.040315
+fixed 8x1 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,479.824504,491.396321,494.476118,14.651613
+fixed 8x1 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,5.701102,6.209555,6.24079,0.539688
+fixed 8x1 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,269.779275,270.543245,281.977269,12.197994
+fixed 8x1 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,256.364613,257.750013,268.937269,12.572656
+concurrency 1x1 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,48.873934,66.543535,68.167866,19.293932
+concurrency 1x1 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.984887,8.388524,20.638904,15.654017
+concurrency 1x1 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,2194.711455,2232.129614,2986.99113,792.279675
+concurrency 1x1 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,2181.615455,2218.846614,2970.90913,789.293675
+concurrency 1x4 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,270.327603,279.651666,281.159792,10.83219
+concurrency 1x4 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.927982,5.76569,5.800417,0.872435
+concurrency 1x4 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,501.123273,507.800684,519.984081,18.860808
+concurrency 1x4 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,489.150273,495.308684,505.360384,16.210111
+concurrency 1x8 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,508.160445,513.972097,532.702237,24.541792
+concurrency 1x8 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.873757,5.457064,6.8151,1.941343
+concurrency 1x8 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,249.655508,256.786664,263.568695,13.913187
+concurrency 1x8 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,237.642508,244.477664,251.394992,13.752484
+concurrency 1x16 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,795.667372,814.263109,825.398664,29.731292
+concurrency 1x16 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.843554,5.502282,5.684717,0.841163
+concurrency 1x16 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,146.976858,150.371789,152.226477,5.249619
+concurrency 1x16 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,134.333858,137.759789,139.447477,5.113619
+concurrency 1x32 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,729.506842,1039.628805,1142.106322,412.59948
+concurrency 1x32 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.8411,5.252238,5.770785,0.929685
+concurrency 1x32 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,98.296265,107.652095,179.879089,81.582824
+concurrency 1x32 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,85.382916,94.500095,167.219089,81.836173
+delay 1x8 delay=0 poll=100 batch=100 redis=True normal,successful/s,5,889.446686,1048.460451,1147.048672,257.601986
+delay 1x8 delay=0 poll=100 batch=100 redis=True normal,api P95 ms,5,4.473937,5.33182,7.328124,2.854187
+delay 1x8 delay=0 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,93.719233,110.899349,127.44054,33.721307
+delay 1x8 delay=0 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,91.112233,109.055439,123.748454,32.636221
+delay 1x8 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,474.238107,510.35448,526.244113,52.006006
+delay 1x8 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,3.98435,4.577871,5.450476,1.466126
+delay 1x8 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,256.356125,261.584892,286.22079,29.864665
+delay 1x8 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,243.593125,249.320892,274.23279,30.639665
+delay 1x8 delay=50 poll=100 batch=100 redis=True normal,successful/s,5,137.19975,137.983196,141.18199,3.98224
+delay 1x8 delay=50 poll=100 batch=100 redis=True normal,api P95 ms,5,3.950194,4.904377,5.874919,1.924725
+delay 1x8 delay=50 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,1044.309815,1061.784135,1072.664739,28.354924
+delay 1x8 delay=50 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,991.686815,1008.504135,1020.294739,28.607924
+delay 1x8 delay=100 poll=100 batch=100 redis=True normal,successful/s,5,73.129166,73.753516,75.191894,2.062728
+delay 1x8 delay=100 poll=100 batch=100 redis=True normal,api P95 ms,5,4.141001,5.473636,6.708242,2.567241
+delay 1x8 delay=100 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,1991.235691,2019.443816,2033.068975,41.833284
+delay 1x8 delay=100 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,1888.332691,1916.338816,1929.063975,40.731284
+delay 1x8 delay=-1 poll=100 batch=100 redis=True normal,successful/s,5,167.779447,170.145678,171.137351,3.357904
+delay 1x8 delay=-1 poll=100 batch=100 redis=True normal,api P95 ms,5,4.966197,6.321007,8.928458,3.962261
+delay 1x8 delay=-1 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,800.475623,810.291837,814.567796,14.092173
+delay 1x8 delay=-1 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,755.195855,767.542847,788.943263,33.747408
+redis 1x8 delay=10 poll=100 batch=100 redis=False sparse,successful/s,5,3.906393,3.951174,3.997452,0.091059
+redis 1x8 delay=10 poll=100 batch=100 redis=False sparse,api P95 ms,5,4.167103,5.021607,35.835446,31.668343
+redis 1x8 delay=10 poll=100 batch=100 redis=False sparse,submitCommit P95 ms,5,94.833104,108.250373,119.789693,24.956589
+redis 1x8 delay=10 poll=100 batch=100 redis=False sparse,submitClaim P95 ms,5,79.374104,94.470373,104.298473,24.924369
+redis 1x8 delay=10 poll=100 batch=100 redis=True sparse,successful/s,5,4.139488,4.324045,4.348585,0.209097
+redis 1x8 delay=10 poll=100 batch=100 redis=True sparse,api P95 ms,5,10.08581,16.935591,47.047785,36.961975
+redis 1x8 delay=10 poll=100 batch=100 redis=True sparse,submitCommit P95 ms,5,24.991768,34.62477,64.298418,39.30665
+redis 1x8 delay=10 poll=100 batch=100 redis=True sparse,submitClaim P95 ms,5,11.369866,17.57477,48.048418,36.678552
+redis 1x8 delay=10 poll=100 batch=100 redis=False burst,successful/s,5,243.551945,327.509011,345.151585,101.599641
+redis 1x8 delay=10 poll=100 batch=100 redis=False burst,api P95 ms,5,4.465639,5.440817,6.160159,1.69452
+redis 1x8 delay=10 poll=100 batch=100 redis=False burst,submitCommit P95 ms,5,206.860646,217.745367,289.973922,83.113276
+redis 1x8 delay=10 poll=100 batch=100 redis=False burst,submitClaim P95 ms,5,194.718646,205.121367,275.126922,80.408276
+redis 1x8 delay=10 poll=100 batch=100 redis=True burst,successful/s,5,423.796493,470.904234,495.657216,71.860723
+redis 1x8 delay=10 poll=100 batch=100 redis=True burst,api P95 ms,5,4.915913,6.104543,9.649999,4.734086
+redis 1x8 delay=10 poll=100 batch=100 redis=True burst,submitCommit P95 ms,5,136.736168,139.68882,157.046697,20.310529
+redis 1x8 delay=10 poll=100 batch=100 redis=True burst,submitClaim P95 ms,5,124.335168,126.84382,144.143697,19.808529
+redis 1x8 delay=10 poll=1000 batch=100 redis=False sparse,successful/s,5,4.0062,4.031103,4.053921,0.047721
+redis 1x8 delay=10 poll=1000 batch=100 redis=False sparse,api P95 ms,5,4.804396,20.966719,36.165198,31.360802
+redis 1x8 delay=10 poll=1000 batch=100 redis=False sparse,submitCommit P95 ms,5,981.904548,986.8353,995.328859,13.424311
+redis 1x8 delay=10 poll=1000 batch=100 redis=False sparse,submitClaim P95 ms,5,964.873548,969.8323,978.330007,13.456459
+redis 1x8 delay=10 poll=1000 batch=100 redis=True sparse,successful/s,5,4.095029,4.295741,4.338249,0.24322
+redis 1x8 delay=10 poll=1000 batch=100 redis=True sparse,api P95 ms,5,12.460192,49.257624,58.84717,46.386978
+redis 1x8 delay=10 poll=1000 batch=100 redis=True sparse,submitCommit P95 ms,5,27.743448,65.819659,74.887886,47.144438
+redis 1x8 delay=10 poll=1000 batch=100 redis=True sparse,submitClaim P95 ms,5,13.161448,50.313659,59.193886,46.032438
+redis 1x8 delay=10 poll=1000 batch=100 redis=False burst,successful/s,5,68.943066,69.711817,70.230457,1.28739
+redis 1x8 delay=10 poll=1000 batch=100 redis=False burst,api P95 ms,5,4.69629,5.215156,6.325524,1.629234
+redis 1x8 delay=10 poll=1000 batch=100 redis=False burst,submitCommit P95 ms,5,1115.481463,1120.104549,1130.687901,15.206438
+redis 1x8 delay=10 poll=1000 batch=100 redis=False burst,submitClaim P95 ms,5,1103.457463,1105.989549,1118.160255,14.702792
+redis 1x8 delay=10 poll=1000 batch=100 redis=True burst,successful/s,5,432.636527,471.889593,482.260587,49.62406
+redis 1x8 delay=10 poll=1000 batch=100 redis=True burst,api P95 ms,5,5.654392,6.37912,8.037293,2.382901
+redis 1x8 delay=10 poll=1000 batch=100 redis=True burst,submitCommit P95 ms,5,138.977544,139.977058,155.65043,16.672886
+redis 1x8 delay=10 poll=1000 batch=100 redis=True burst,submitClaim P95 ms,5,126.537544,127.034058,141.94343,15.405886
+redis 1x8 delay=10 poll=3000 batch=100 redis=False sparse,successful/s,5,1.332358,1.333578,1.337251,0.004893
+redis 1x8 delay=10 poll=3000 batch=100 redis=False sparse,api P95 ms,5,4.229084,47.767226,100.449956,96.220872
+redis 1x8 delay=10 poll=3000 batch=100 redis=False sparse,submitCommit P95 ms,5,2984.622295,2992.377613,2999.371894,14.749599
+redis 1x8 delay=10 poll=3000 batch=100 redis=False sparse,submitClaim P95 ms,5,2969.073295,2972.311613,2973.132158,4.058863
+redis 1x8 delay=10 poll=3000 batch=100 redis=True sparse,successful/s,5,4.331944,4.339295,4.346556,0.014613
+redis 1x8 delay=10 poll=3000 batch=100 redis=True sparse,api P95 ms,5,4.623004,12.072015,71.221135,66.598131
+redis 1x8 delay=10 poll=3000 batch=100 redis=True sparse,submitCommit P95 ms,5,21.015766,25.789214,87.286921,66.271155
+redis 1x8 delay=10 poll=3000 batch=100 redis=True sparse,submitClaim P95 ms,5,6.802766,12.750214,72.317921,65.515155
+redis 1x8 delay=10 poll=3000 batch=100 redis=False burst,successful/s,5,25.036029,25.486163,25.530731,0.494702
+redis 1x8 delay=10 poll=3000 batch=100 redis=False burst,api P95 ms,5,4.831873,4.894315,5.541825,0.709952
+redis 1x8 delay=10 poll=3000 batch=100 redis=False burst,submitCommit P95 ms,5,3107.938524,3115.999026,3172.377772,64.439248
+redis 1x8 delay=10 poll=3000 batch=100 redis=False burst,submitClaim P95 ms,5,3095.336524,3103.147026,3159.462772,64.126248
+redis 1x8 delay=10 poll=3000 batch=100 redis=True burst,successful/s,5,470.032737,484.657835,492.646724,22.613987
+redis 1x8 delay=10 poll=3000 batch=100 redis=True burst,api P95 ms,5,4.317541,5.140816,6.241719,1.924178
+redis 1x8 delay=10 poll=3000 batch=100 redis=True burst,submitCommit P95 ms,5,136.504949,137.519922,141.298658,4.793709
+redis 1x8 delay=10 poll=3000 batch=100 redis=True burst,submitClaim P95 ms,5,124.150949,124.869037,129.159658,5.008709
+schedule 1x8 delay=10 poll=50 batch=4 redis=True normal,successful/s,5,56.971256,60.123407,60.925954,3.954698
+schedule 1x8 delay=10 poll=50 batch=4 redis=True normal,api P95 ms,5,6.137975,6.580712,10.349994,4.212019
+schedule 1x8 delay=10 poll=50 batch=4 redis=True normal,submitCommit P95 ms,5,649.54879,652.40605,693.368338,43.819548
+schedule 1x8 delay=10 poll=50 batch=4 redis=True normal,submitClaim P95 ms,5,636.05579,638.46105,679.022338,42.966548
+schedule 1x8 delay=10 poll=50 batch=4 redis=True normal,scheduledPromotion P95 ms,5,133.062,139.049,173.447,40.385
+schedule 1x8 delay=10 poll=50 batch=4 redis=True normal,occurrence P95 ms,5,81.783,87.282,121.589,39.806
+schedule 1x8 delay=10 poll=50 batch=4 redis=True normal,retry_waitPromotion P95 ms,5,64.134,79.198,127.982,63.848
+schedule 1x8 delay=10 poll=50 batch=32 redis=True normal,successful/s,5,62.518985,66.370577,69.573024,7.054039
+schedule 1x8 delay=10 poll=50 batch=32 redis=True normal,api P95 ms,5,5.307755,6.205149,9.808519,4.500764
+schedule 1x8 delay=10 poll=50 batch=32 redis=True normal,submitCommit P95 ms,5,564.94595,587.737897,627.134349,62.188399
+schedule 1x8 delay=10 poll=50 batch=32 redis=True normal,submitClaim P95 ms,5,552.43395,573.232897,613.863349,61.429399
+schedule 1x8 delay=10 poll=50 batch=32 redis=True normal,scheduledPromotion P95 ms,5,9.293,22.91,43.737,34.444
+schedule 1x8 delay=10 poll=50 batch=32 redis=True normal,occurrence P95 ms,5,24.21,42.747,85.328,61.118
+schedule 1x8 delay=10 poll=50 batch=32 redis=True normal,retry_waitPromotion P95 ms,5,47.497,57.108,69.153,21.656
+schedule 1x8 delay=10 poll=250 batch=4 redis=True normal,successful/s,5,30.132141,31.612853,33.256885,3.124745
+schedule 1x8 delay=10 poll=250 batch=4 redis=True normal,api P95 ms,5,6.01536,7.27963,8.976648,2.961288
+schedule 1x8 delay=10 poll=250 batch=4 redis=True normal,submitCommit P95 ms,5,1193.30039,1256.239671,1320.543548,127.243158
+schedule 1x8 delay=10 poll=250 batch=4 redis=True normal,submitClaim P95 ms,5,1179.71339,1242.187855,1305.817548,126.104158
+schedule 1x8 delay=10 poll=250 batch=4 redis=True normal,scheduledPromotion P95 ms,5,674.875,740.691,773.026,98.151
+schedule 1x8 delay=10 poll=250 batch=4 redis=True normal,occurrence P95 ms,5,421.685,488.11,520.888,99.203
+schedule 1x8 delay=10 poll=250 batch=4 redis=True normal,retry_waitPromotion P95 ms,5,478.409,684.935,729.087,250.678
+schedule 1x8 delay=10 poll=250 batch=32 redis=True normal,successful/s,5,50.875231,55.758627,64.575239,13.700008
+schedule 1x8 delay=10 poll=250 batch=32 redis=True normal,api P95 ms,5,5.722002,6.588441,8.30413,2.582128
+schedule 1x8 delay=10 poll=250 batch=32 redis=True normal,submitCommit P95 ms,5,607.117528,700.80896,769.266493,162.148965
+schedule 1x8 delay=10 poll=250 batch=32 redis=True normal,submitClaim P95 ms,5,594.369698,688.12396,756.747493,162.377795
+schedule 1x8 delay=10 poll=250 batch=32 redis=True normal,scheduledPromotion P95 ms,5,20.747,133.532,187.886,167.139
+schedule 1x8 delay=10 poll=250 batch=32 redis=True normal,occurrence P95 ms,5,59.293,151.586,226.791,167.498
+schedule 1x8 delay=10 poll=250 batch=32 redis=True normal,retry_waitPromotion P95 ms,5,196.465,248.588,309.329,112.864
+recovery 2x32 delay=10 poll=100 batch=2 redis=True normal,successful/s,5,6.873585,7.042297,7.140695,0.26711
+recovery 2x32 delay=10 poll=100 batch=2 redis=True normal,api P95 ms,5,5.372139,5.920483,6.639686,1.267547
+recovery 2x32 delay=10 poll=100 batch=2 redis=True normal,submitCommit P95 ms,5,4613.52901,4675.917913,4786.318155,172.789145
+recovery 2x32 delay=10 poll=100 batch=2 redis=True normal,submitClaim P95 ms,5,9.317879,11.147837,55.670444,46.352565
+recovery 2x32 delay=10 poll=100 batch=2 redis=True normal,runningPromotion P95 ms,5,1591.683,1638.48,1715.007,123.324
+recovery 2x32 delay=10 poll=100 batch=2 redis=True normal,recovered/s,5,18.658816,19.530296,20.05299,1.394174
+recovery 2x32 delay=10 poll=100 batch=8 redis=True normal,successful/s,5,8.367348,8.431787,8.471114,0.103767
+recovery 2x32 delay=10 poll=100 batch=8 redis=True normal,api P95 ms,5,5.044641,5.551745,14.639345,9.594704
+recovery 2x32 delay=10 poll=100 batch=8 redis=True normal,submitCommit P95 ms,5,3409.851347,3478.313161,3511.996126,102.144779
+recovery 2x32 delay=10 poll=100 batch=8 redis=True normal,submitClaim P95 ms,5,9.237347,9.666919,49.801956,40.564609
+recovery 2x32 delay=10 poll=100 batch=8 redis=True normal,runningPromotion P95 ms,5,378.549,415.846,477.371,98.822
+recovery 2x32 delay=10 poll=100 batch=8 redis=True normal,recovered/s,5,66.455118,76.951564,83.695359,17.240241
+recovery 2x32 delay=10 poll=100 batch=32 redis=True normal,successful/s,5,8.332543,8.480407,8.52907,0.196528
+recovery 2x32 delay=10 poll=100 batch=32 redis=True normal,api P95 ms,5,4.841697,5.567585,6.049987,1.20829
+recovery 2x32 delay=10 poll=100 batch=32 redis=True normal,submitCommit P95 ms,5,3164.285706,3178.221257,3198.277161,33.991455
+recovery 2x32 delay=10 poll=100 batch=32 redis=True normal,submitClaim P95 ms,5,9.564723,25.506527,49.281287,39.716564
+recovery 2x32 delay=10 poll=100 batch=32 redis=True normal,runningPromotion P95 ms,5,38.357,95.434,110.61,72.253
+recovery 2x32 delay=10 poll=100 batch=32 redis=True normal,recovered/s,5,276.352833,335.310267,834.267539,557.914706
+latency 1x8 delay=10 poll=100 batch=100 redis=True normal,successful/s,5,536.711373,548.726336,563.106417,26.395045
+latency 1x8 delay=10 poll=100 batch=100 redis=True normal,api P95 ms,5,4.290288,4.510189,4.665251,0.374963
+latency 1x8 delay=10 poll=100 batch=100 redis=True normal,submitCommit P95 ms,5,1497.975164,1522.119049,1575.095171,77.120007
+latency 1x8 delay=10 poll=100 batch=100 redis=True normal,submitClaim P95 ms,5,1485.989164,1509.626049,1562.937171,76.948007
+latency 1x8 delay=10 poll=100 batch=100 redis=True normal,workerHTTP P95 ms,5,11.325013,11.345802,11.370105,0.045092
+latency 1x8 delay=10 poll=100 batch=100 redis=True normal,persistAck P95 ms,5,2.32547,2.49515,2.691506,0.366036
+observe 1x8 delay=10 poll=100 batch=100 redis=True off,successful/s,5,530.430876,544.543002,552.595401,22.164524
+observe 1x8 delay=10 poll=100 batch=100 redis=True off,api P95 ms,5,4.148047,4.623221,4.844712,0.696665
+observe 1x8 delay=10 poll=100 batch=100 redis=True off,submitCommit P95 ms,5,1526.483896,1544.122364,1568.680062,42.196166
+observe 1x8 delay=10 poll=100 batch=100 redis=True off,submitClaim P95 ms,5,1514.093178,1532.272364,1556.576062,42.482884
+observe 1x8 delay=10 poll=100 batch=100 redis=True slow,successful/s,5,256.870866,545.202578,558.510883,301.640017
+observe 1x8 delay=10 poll=100 batch=100 redis=True slow,api P95 ms,5,4.081799,4.658204,16.359695,12.277896
+observe 1x8 delay=10 poll=100 batch=100 redis=True slow,submitCommit P95 ms,5,1503.646386,1543.21536,2906.759267,1403.112881
+observe 1x8 delay=10 poll=100 batch=100 redis=True slow,submitClaim P95 ms,5,1491.107386,1530.95636,2889.639267,1398.531881
+observe 1x8 delay=10 poll=100 batch=100 redis=True refresh,successful/s,5,247.289588,541.822138,550.174921,302.885333
+observe 1x8 delay=10 poll=100 batch=100 redis=True refresh,api P95 ms,5,4.549794,5.013965,15.107015,10.557221
+observe 1x8 delay=10 poll=100 batch=100 redis=True refresh,submitCommit P95 ms,5,1516.691009,1554.178753,3103.592118,1586.901109
+observe 1x8 delay=10 poll=100 batch=100 redis=True refresh,submitClaim P95 ms,5,1504.249009,1542.269753,3085.516118,1581.267109
+observe 1x8 delay=10 poll=100 batch=100 redis=True scrape,successful/s,5,499.547364,536.083231,556.331326,56.783963
+observe 1x8 delay=10 poll=100 batch=100 redis=True scrape,api P95 ms,5,4.793458,5.233312,7.173845,2.380387
+observe 1x8 delay=10 poll=100 batch=100 redis=True scrape,submitCommit P95 ms,5,1507.311386,1527.572046,1630.127519,122.816133
+observe 1x8 delay=10 poll=100 batch=100 redis=True scrape,submitClaim P95 ms,5,1494.826386,1514.948046,1616.068519,121.242133
+submit 10000 1 1,repository ms,5,0.901517,0.940062,1.132646,0.231129
+get 10000 1 1,repository ms,5,0.223976,0.244102,0.302966,0.07899
+list 10000 1 1,repository ms,5,0.32751,0.371104,0.392348,0.064838
+claim 10000 1 1,repository ms,5,1.799858,2.150148,2.225626,0.425768
+renew 10000 1 1,repository ms,5,1.428665,1.468575,1.648588,0.219923
+success 10000 1 1,repository ms,5,1.578269,1.801933,2.350879,0.77261
+failure 10000 1 1,repository ms,5,1.278344,1.462061,1.588538,0.310194
+schedule 10000 1 1,repository ms,5,1.01355,1.296723,1.465613,0.452063
+retry 10000 1 1,repository ms,5,1.01237,1.226422,1.284662,0.272292
+expired 10000 1 1,repository ms,5,2.719106,3.066645,3.78884,1.069734
+recurring 10000 1 1,repository ms,5,2.203949,2.712609,3.054214,0.850265
+dead 10000 1 1,repository ms,5,0.287703,0.331492,0.352749,0.065046
+replay 10000 1 1,repository ms,5,1.233192,1.3129,1.786611,0.553419
+snapshot 10000 1 1,repository ms,5,2.131328,2.179093,2.279522,0.148194
+submit 10000 1 8,repository ms,5,0.885247,0.980687,1.075699,0.190452
+get 10000 1 8,repository ms,5,0.247103,0.28174,0.355995,0.108892
+list 10000 1 8,repository ms,5,0.293014,0.311718,0.398342,0.105328
+claim 10000 1 8,repository ms,5,1.962738,2.037918,3.732485,1.769747
+renew 10000 1 8,repository ms,5,1.176933,1.5357,1.556509,0.379576
+success 10000 1 8,repository ms,5,1.537204,1.62616,1.651702,0.114498
+failure 10000 1 8,repository ms,5,1.265971,1.345687,1.815624,0.549653
+schedule 10000 1 8,repository ms,5,1.543651,1.808721,2.110695,0.567044
+retry 10000 1 8,repository ms,5,1.27368,1.450702,1.549675,0.275995
+expired 10000 1 8,repository ms,5,3.663831,3.760316,4.672405,1.008574
+recurring 10000 1 8,repository ms,5,11.107263,11.12879,11.709663,0.6024
+dead 10000 1 8,repository ms,5,0.287801,0.374908,0.50892,0.221119
+replay 10000 1 8,repository ms,5,1.324174,1.489523,2.361411,1.037237
+snapshot 10000 1 8,repository ms,5,2.334392,2.395825,2.586932,0.25254
+submit 10000 4 1,repository ms,20,1.319417,2.012057,3.11443,1.795013
+get 10000 4 1,repository ms,20,0.303778,0.453446,0.653638,0.34986
+list 10000 4 1,repository ms,20,0.304006,0.542815,0.697068,0.393062
+claim 10000 4 1,repository ms,20,2.415829,3.307084,4.291373,1.875544
+renew 10000 4 1,repository ms,20,1.925039,2.679181,3.350272,1.425233
+success 10000 4 1,repository ms,20,2.023569,2.60445,2.85105,0.827481
+failure 10000 4 1,repository ms,20,1.366067,2.044717,2.523219,1.157152
+schedule 10000 4 1,repository ms,20,1.115494,1.794774,2.527067,1.411573
+retry 10000 4 1,repository ms,20,1.028096,1.562064,2.060433,1.032337
+expired 10000 4 1,repository ms,20,3.270624,4.31025,4.799373,1.528749
+recurring 10000 4 1,repository ms,20,2.423886,3.486994,3.974217,1.550331
+dead 10000 4 1,repository ms,20,0.306534,0.403637,0.498999,0.192465
+replay 10000 4 1,repository ms,20,1.25256,1.785273,2.16324,0.91068
+snapshot 10000 4 1,repository ms,20,2.184367,2.787347,3.410504,1.226137
+submit 10000 4 8,repository ms,20,0.787066,1.429275,1.620193,0.833127
+get 10000 4 8,repository ms,20,0.166669,0.240754,0.374836,0.208167
+list 10000 4 8,repository ms,20,0.266562,0.332491,0.44048,0.173918
+claim 10000 4 8,repository ms,20,2.065485,2.636182,3.558654,1.493169
+renew 10000 4 8,repository ms,20,1.225398,1.781811,1.880013,0.654615
+success 10000 4 8,repository ms,20,1.579612,2.348367,2.815626,1.236014
+failure 10000 4 8,repository ms,20,1.259708,1.790903,2.018914,0.759206
+schedule 10000 4 8,repository ms,20,1.570079,2.283676,2.917428,1.347349
+retry 10000 4 8,repository ms,20,1.164471,1.781145,2.115323,0.950852
+expired 10000 4 8,repository ms,20,2.930117,3.547015,4.238695,1.308578
+recurring 10000 4 8,repository ms,20,11.942572,12.994798,13.85399,1.911418
+dead 10000 4 8,repository ms,20,0.284618,0.338284,0.563535,0.278917
+replay 10000 4 8,repository ms,20,1.262265,1.781948,2.136643,0.874378
+snapshot 10000 4 8,repository ms,20,2.331259,2.382909,3.165337,0.834078
+submit 100000 1 1,repository ms,5,1.190458,1.222237,1.323272,0.132814
+get 100000 1 1,repository ms,5,0.19968,0.240751,0.31336,0.11368
+list 100000 1 1,repository ms,5,0.318108,0.369371,0.448853,0.130745
+claim 100000 1 1,repository ms,5,1.497999,1.755858,2.08479,0.586791
+renew 100000 1 1,repository ms,5,1.213349,1.369057,1.435997,0.222648
+success 100000 1 1,repository ms,5,1.745612,1.957807,2.487833,0.742221
+failure 100000 1 1,repository ms,5,1.417271,1.448228,1.78611,0.368839
+schedule 100000 1 1,repository ms,5,0.994965,1.200097,1.222392,0.227427
+retry 100000 1 1,repository ms,5,1.073944,1.451843,1.794736,0.720792
+expired 100000 1 1,repository ms,5,11.575244,12.327211,13.275844,1.7006
+recurring 100000 1 1,repository ms,5,6.854776,6.937848,7.385039,0.530263
+dead 100000 1 1,repository ms,5,0.311944,0.390503,0.685067,0.373123
+replay 100000 1 1,repository ms,5,1.159409,1.369444,2.026022,0.866613
+snapshot 100000 1 1,repository ms,5,13.942804,14.221502,16.164811,2.222007
+submit 100000 1 8,repository ms,5,0.97458,0.991139,1.002121,0.027541
+get 100000 1 8,repository ms,5,0.196696,0.229131,0.245259,0.048563
+list 100000 1 8,repository ms,5,0.305484,0.350215,0.386395,0.080911
+claim 100000 1 8,repository ms,5,1.827405,1.98219,2.112158,0.284753
+renew 100000 1 8,repository ms,5,1.288892,1.503089,1.967443,0.678551
+success 100000 1 8,repository ms,5,1.331695,1.406912,1.587783,0.256088
+failure 100000 1 8,repository ms,5,1.076914,1.319528,1.48076,0.403846
+schedule 100000 1 8,repository ms,5,0.950626,1.127185,1.322595,0.371969
+retry 100000 1 8,repository ms,5,1.275924,1.424995,1.580288,0.304364
+expired 100000 1 8,repository ms,5,11.108201,12.432734,13.930596,2.822395
+recurring 100000 1 8,repository ms,5,10.057799,10.546345,11.120748,1.062949
+dead 100000 1 8,repository ms,5,0.272307,0.312244,0.390731,0.118424
+replay 100000 1 8,repository ms,5,1.066727,1.625123,1.68537,0.618643
+snapshot 100000 1 8,repository ms,5,13.799538,14.124823,14.614938,0.8154
+submit 100000 4 1,repository ms,20,0.86171,1.431983,1.509059,0.647349
+get 100000 4 1,repository ms,20,0.173258,0.237872,0.31046,0.137202
+list 100000 4 1,repository ms,20,0.292745,0.348968,0.571844,0.279099
+claim 100000 4 1,repository ms,20,1.701179,2.345843,2.610625,0.909446
+renew 100000 4 1,repository ms,20,1.291855,2.02811,2.320941,1.029086
+success 100000 4 1,repository ms,20,1.496718,2.257703,2.769083,1.272365
+failure 100000 4 1,repository ms,20,1.397413,2.035906,2.487586,1.090173
+schedule 100000 4 1,repository ms,20,1.123947,1.800706,1.978405,0.854458
+retry 100000 4 1,repository ms,20,1.21232,1.912274,20.923527,19.711207
+expired 100000 4 1,repository ms,20,13.119733,14.078413,14.371239,1.251506
+recurring 100000 4 1,repository ms,20,2.1378,3.097436,4.795924,2.658124
+dead 100000 4 1,repository ms,20,0.275056,0.360068,0.63619,0.361134
+replay 100000 4 1,repository ms,20,1.172018,1.755373,2.281023,1.109005
+snapshot 100000 4 1,repository ms,20,16.102755,18.249229,21.085669,4.982914
+submit 100000 4 8,repository ms,20,0.80346,1.326475,1.413421,0.609961
+get 100000 4 8,repository ms,20,0.185976,0.26002,0.320684,0.134708
+list 100000 4 8,repository ms,20,0.309037,0.374835,0.483425,0.174388
+claim 100000 4 8,repository ms,20,3.188421,5.741246,18.539114,15.350693
+renew 100000 4 8,repository ms,20,1.517244,2.220542,3.989964,2.47272
+success 100000 4 8,repository ms,20,1.482444,2.11799,2.413198,0.930754
+failure 100000 4 8,repository ms,20,1.437789,2.164391,2.628451,1.190662
+schedule 100000 4 8,repository ms,20,1.727409,2.816404,5.578358,3.850949
+retry 100000 4 8,repository ms,20,1.616699,2.351673,4.121945,2.505246
+expired 100000 4 8,repository ms,20,13.991463,15.598527,22.832346,8.840883
+recurring 100000 4 8,repository ms,20,12.197063,14.028862,15.385054,3.187991
+dead 100000 4 8,repository ms,20,0.273832,0.399846,0.738565,0.464733
+replay 100000 4 8,repository ms,20,1.192062,1.740229,1.892285,0.700223
+snapshot 100000 4 8,repository ms,20,17.962873,20.268546,23.545897,5.583024
+claim 10000,Planning ms,5,0.09,0.104,0.173,0.083
+claim 10000,Execution ms,5,0.051,0.07,0.223,0.172
+schedule 10000,Planning ms,5,0.171,0.197,0.224,0.053
+schedule 10000,Execution ms,5,0.647,0.767,2.326,1.679
+retry 10000,Planning ms,5,0.187,0.228,0.641,0.454
+retry 10000,Execution ms,5,0.767,0.824,1.539,0.772
+expired 10000,Planning ms,5,0.254,0.282,0.55,0.296
+expired 10000,Execution ms,5,0.859,0.987,2.384,1.525
+consistent 10000,Planning ms,5,0.221,0.245,0.272,0.051
+consistent 10000,Execution ms,5,0.732,0.763,0.938,0.206
+recover 10000,Planning ms,5,0.386,0.406,0.494,0.108
+recover 10000,Execution ms,5,1.284,1.542,1.77,0.486
+dead 10000,Planning ms,5,0.083,0.1,0.135,0.052
+dead 10000,Execution ms,5,0.05,0.057,0.08,0.03
+list 10000,Planning ms,5,0.08,0.081,0.137,0.057
+list 10000,Execution ms,5,0.073,0.08,0.145,0.072
+recurring 10000,Planning ms,5,0.054,0.059,0.07,0.016
+recurring 10000,Execution ms,5,0.054,0.06,0.065,0.011
+snapshot 10000,Planning ms,5,0.104,0.122,0.162,0.058
+snapshot 10000,Execution ms,5,2.851,2.961,3.235,0.384
+sparseExpired 10000,Planning ms,5,0.238,0.256,0.264,0.026
+sparseExpired 10000,Execution ms,5,0.03,0.031,0.034,0.004
+idleExpired 10000,Planning ms,5,0.257,0.266,0.29,0.033
+idleExpired 10000,Execution ms,5,0.018,0.02,0.021,0.003
+idleConsistent 10000,Planning ms,5,0.194,0.205,0.429,0.235
+idleConsistent 10000,Execution ms,5,0.016,0.022,0.036,0.02
+claim 50000,Planning ms,5,0.065,0.069,0.093,0.028
+claim 50000,Execution ms,5,0.044,0.047,0.08,0.036
+schedule 50000,Planning ms,5,0.137,0.139,0.148,0.011
+schedule 50000,Execution ms,5,0.602,0.7,0.818,0.216
+retry 50000,Planning ms,5,0.144,0.148,0.201,0.057
+retry 50000,Execution ms,5,0.655,0.679,0.783,0.128
+expired 50000,Planning ms,5,0.308,0.322,0.347,0.039
+expired 50000,Execution ms,5,5.51,5.598,5.842,0.332
+consistent 50000,Planning ms,5,0.246,0.268,0.45,0.204
+consistent 50000,Execution ms,5,5.093,5.378,7.639,2.546
+recover 50000,Planning ms,5,0.362,0.373,0.395,0.033
+recover 50000,Execution ms,5,1.035,1.067,1.255,0.22
+dead 50000,Planning ms,5,0.053,0.056,0.064,0.011
+dead 50000,Execution ms,5,0.032,0.033,0.036,0.004
+list 50000,Planning ms,5,0.036,0.041,0.162,0.126
+list 50000,Execution ms,5,0.057,0.059,0.123,0.066
+recurring 50000,Planning ms,5,0.036,0.045,0.096,0.06
+recurring 50000,Execution ms,5,0.049,0.063,0.098,0.049
+snapshot 50000,Planning ms,5,0.113,0.12,0.243,0.13
+snapshot 50000,Execution ms,5,14.997,16.821,27.957,12.96
+sparseExpired 50000,Planning ms,5,0.247,0.282,0.297,0.05
+sparseExpired 50000,Execution ms,5,0.045,0.049,0.051,0.006
+idleExpired 50000,Planning ms,5,0.254,0.266,0.285,0.031
+idleExpired 50000,Execution ms,5,0.024,0.028,0.032,0.008
+idleConsistent 50000,Planning ms,5,0.216,0.306,0.433,0.217
+idleConsistent 50000,Execution ms,5,0.024,0.05,0.066,0.042
+claim 100000,Planning ms,5,0.073,0.079,0.11,0.037
+claim 100000,Execution ms,5,0.05,0.057,0.065,0.015
+schedule 100000,Planning ms,5,0.135,0.138,0.142,0.007
+schedule 100000,Execution ms,5,0.689,0.737,1.084,0.395
+retry 100000,Planning ms,5,0.139,0.213,0.428,0.289
+retry 100000,Execution ms,5,0.609,0.94,1.034,0.425
+expired 100000,Planning ms,5,0.348,0.359,0.529,0.181
+expired 100000,Execution ms,5,11.522,12.604,13.272,1.75
+consistent 100000,Planning ms,5,0.276,0.35,0.881,0.605
+consistent 100000,Execution ms,5,11.875,16.745,20.35,8.475
+recover 100000,Planning ms,5,0.44,0.462,0.683,0.243
+recover 100000,Execution ms,5,1.241,1.594,1.948,0.707
+dead 100000,Planning ms,5,0.1,0.143,0.206,0.106
+dead 100000,Execution ms,5,0.069,0.119,0.183,0.114
+list 100000,Planning ms,5,0.074,0.095,0.131,0.057
+list 100000,Execution ms,5,0.117,0.163,0.262,0.145
+recurring 100000,Planning ms,5,0.087,0.102,0.126,0.039
+recurring 100000,Execution ms,5,0.09,0.107,0.125,0.035
+snapshot 100000,Planning ms,5,0.124,0.173,0.187,0.063
+snapshot 100000,Execution ms,5,28.186,33.106,35.241,7.055
+sparseExpired 100000,Planning ms,5,0.281,0.525,0.59,0.309
+sparseExpired 100000,Execution ms,5,0.052,0.109,0.145,0.093
+idleExpired 100000,Planning ms,5,0.269,0.351,0.545,0.276
+idleExpired 100000,Execution ms,5,0.043,0.055,0.089,0.046
+idleConsistent 100000,Planning ms,5,0.214,0.293,0.482,0.268
+idleConsistent 100000,Execution ms,5,0.035,0.051,0.085,0.05

@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:17
+    command: ["postgres", "-c", "track_commit_timestamp=on"]
+    environment:
+      POSTGRES_DB: chronomesh_test
+      POSTGRES_PASSWORD: ${PERF_SECRET:?required}
+      PGDATA: /tmp/perf-data
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      retries: 40
+  cache:
+    image: redis:7-alpine
+    pid: service:db
+    tmpfs: [/data]
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes: ["./performance-prom.yml:/etc/prometheus/prometheus.yml:ro"]
+    tmpfs: ["/prometheus:uid=65534"]
+  runner:
+    image: python:3.13-alpine
+    user: "65534"
+    pid: service:db
+    entrypoint: ["/app/perf.test","-test.v","-test.run=^TestPerformance$","-test.timeout=2h"]
+    environment:
+      TEST_DATABASE_URL: postgres://postgres:${PERF_SECRET:?required}@db:5432/chronomesh_test?sslmode=disable
+      PERF_CONFIG: ${PERF_CONFIG:?required}
+    volumes:
+      - ${PERF_DIR:?required}/bin:/app:ro
+      - ${PERF_DIR:?required}/data:/results
+networks:
+  default:
+    internal: true
