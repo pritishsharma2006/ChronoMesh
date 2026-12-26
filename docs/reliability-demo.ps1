@@ -6,7 +6,7 @@ if ($PSVersionTable.PSVersion -lt [version]'7.4') { throw 'PowerShell 7.4+ requi
 Get-Command go, docker | Out-Null
 docker compose version | Out-Null
 if ((docker info --format '{{.OSType}}') -ne 'linux') { throw 'Switch Docker to Linux containers' }
-$project = 'cm13' + [guid]::NewGuid().ToString('N')
+$project = 'cmreliability' + [guid]::NewGuid().ToString('N')
 $saved = @{}
 foreach ($key in 'CM_TEST_DIR','CM_TEST_SECRET','GOOS','CGO_ENABLED','GOARCH') {
     $saved[$key] = [Environment]::GetEnvironmentVariable($key)

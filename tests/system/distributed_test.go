@@ -134,7 +134,7 @@ func (s *trial) run(seed uint64) {
 	}
 	s.wait("released subscriptions and process pools", func() bool {
 		n, err := s.cache.PubSubNumSub(s.ctx, channel).Result()
-		return err == nil && n[channel] == 0 && s.scalar("select count(*)::text from pg_stat_activity where application_name like 'cm13-%'") == "0"
+		return err == nil && n[channel] == 0 && s.scalar("select count(*)::text from pg_stat_activity where application_name like 'cmtest-%'") == "0"
 	})
 	s.fault("redis-down")
 	data, err := json.Marshal(stats)

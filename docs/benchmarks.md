@@ -4,7 +4,9 @@ These measurements describe one local Linux VM, compiled Go processes and a cont
 
 ## Reproduce
 
-Use PowerShell 7.4+, Go 1.25.5 and Docker Compose with Linux containers, from the repository root. Each invocation is opt-in and creates a unique internal network with no published ports. The image tags must be available to Docker. The runner cross-compiles the three services and a tagged test binary. It uses independent connection pools and the same schema isolation and invariant query as the [reliability suite](reliability.md). Only the disposable test database enables commit timestamps. No durability settings are relaxed.
+The recorded measurements used Go 1.25.5. Report new runs separately with their actual compiler version.
+
+Use PowerShell 7.4+, Go 1.26.12 and Docker Compose with Linux containers, from the repository root. Each invocation is opt-in and creates a unique internal network with no published ports. The image tags must be available to Docker. The runner cross-compiles the three services and a tagged test binary. It uses independent connection pools and the same schema isolation and invariant query as the [reliability suite](reliability.md). Only the disposable test database enables commit timestamps. No durability settings are relaxed.
 
 ```powershell
 $run = './docs/benchmark.ps1'

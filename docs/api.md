@@ -10,7 +10,7 @@ authoritative state after a timeout or restart.
 
 The API manages jobs and recurring schedules. A separate scheduler
 promotes delayed jobs, creates pending jobs for due occurrences and recovers expired leases.
-The [worker process](../README.md#worker-execution) claims and executes
+The [worker process](execution.md#worker-execution) claims and executes
 pending tasks. Claiming and completion are internal. A committed claim
 appears as a running job and running attempt. Cancellation then returns
 HTTP 409. Claim tokens and submission identities stay private.
@@ -23,7 +23,7 @@ can read job details and payloads, replay dead letters, cancel jobs and manage s
 Do not expose this service publicly without authentication, authorization
 and network isolation. Any submitter can trigger HTTP requests and read
 excerpts. Avoid secrets in URLs, payloads and responses. Submission checks
-syntax only. Workers apply [destination policy](../README.md#http-and-network-policy)
+syntax only. Workers apply [destination policy](execution.md#http-and-network-policy)
 at dial time. Only operators can set `WORKER_ALLOWLIST`.
 
 ## Routes
@@ -194,7 +194,7 @@ for existing jobs in another state.
 ### PowerShell workflow
 
 Use an isolated instance and choose the source ID explicitly. The
-[disposable demo](../README.md#isolated-powershell-replay-demonstration)
+[disposable demo](execution.md#isolated-powershell-replay-demonstration)
 also exercises these operations.
 
 ```powershell
@@ -266,7 +266,7 @@ parent. Inspect earlier generations using their ordinary job URLs.
 ## Availability notifications
 
 After a new pending submission or replay commits, the API makes a synchronous,
-best-effort [Redis publication](../README.md#redis-availability-notifications)
+best-effort [Redis publication](execution.md#redis-availability-notifications)
 when enabled. This can add up to `REDIS_OPERATION_TIMEOUT` (default 500ms)
 to the response. A failed publish still returns the committed job with
 HTTP 201. Repeated requests returning existing jobs and scheduled submissions do not publish.
@@ -295,7 +295,7 @@ key. No ownership secrets, custom headers or stored credentials are sent.
 | Retryable failure with attempts remaining | retry_wait | failed |
 | Permanent failure or exhausted retry budget | dead_letter | failed |
 
-The [classification matrix and PowerShell examples](../README.md#automatic-retries)
+The [classification matrix and PowerShell examples](execution.md#automatic-retries)
 cover automatic retries. HTTP 408, 425, 429, 500, 502, 503 and 504 qualify.
 Other non-2xx statuses are permanent, including redirects. Workers never
 follow redirects. DNS, connection, read, timeout, interruption and insufficient
@@ -314,7 +314,7 @@ count. Only claiming creates another attempt. Abandoned and failed attempts
 consume the same budget. Repeated requests can repeat side effects.
 
 The persisted timeout (default five minutes) remains absolute per attempt.
-[Worker heartbeats](../README.md#deadlines-results-and-shutdown) renew a
+[Worker heartbeats](execution.md#deadlines-results-and-shutdown) renew a
 running attempt's PostgreSQL lease (default 30 seconds) without changing
 its number, start time or timeout. Redis connectivity is irrelevant to renewal.
 Expired ownership cannot be revived. Losing ownership cancels local execution
@@ -323,7 +323,7 @@ undo remote side effects. No heartbeat endpoint or ownership secrets are exposed
 
 ### Expired leases and abandoned attempts
 
-After [automatic recovery](../README.md#automatic-crash-recovery), the
+After [automatic recovery](execution.md#automatic-crash-recovery), the
 original job ID remains valid for `GET /api/v1/jobs/{id}`. The scheduler
 records `last_error=lease_expired` and preserves the attempt count. With
 attempts left, the job becomes `pending` immediately and can be claimed
@@ -338,7 +338,7 @@ may already have succeeded remotely. Deduplicate repeated deliveries with
 the stable `X-ChronoMesh-Job-ID` header. Redis loss may delay discovery but
 cannot undo recovery.
 
-### Execution results
+### Attempt response fields
 
 Inspect `GET /api/v1/jobs/{id}/attempts` for `http_status` (null before a
 valid response), `response_excerpt` and `error_details`. The worker reads
@@ -462,7 +462,7 @@ Job detail includes `schedule_id` and immutable `occurrence_at` for these jobs.
 `last_run_at` tracks the last materialized occurrence, even while the job is
 pending. It does not indicate task execution. The next time advances from
 the previous occurrence. After downtime each scheduler catches up one
-occurrence per selected schedule per pass. See [scheduler behavior](../README.md#scheduling).
+occurrence per selected schedule per pass. See [scheduler behavior](execution.md#scheduling).
 
 Send an empty POST to disable. Repetition preserves the disabled state and
 update timestamp. An occurrence already holding the lock can commit first.

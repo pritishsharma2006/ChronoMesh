@@ -29,7 +29,7 @@ func (s *trial) block(query string, args ...any) pgx.Tx {
 }
 func (s *trial) blocked(i int, pattern string) {
 	s.wait(fmt.Sprintf("slot %d waiting on %s", i, pattern), func() bool {
-		return s.scalar(`select count(*)::text from pg_stat_activity where application_name=$1 and wait_event_type='Lock' and query like $2`, fmt.Sprintf("cm13-%d", i), pattern) != "0"
+		return s.scalar(`select count(*)::text from pg_stat_activity where application_name=$1 and wait_event_type='Lock' and query like $2`, fmt.Sprintf("cmtest-%d", i), pattern) != "0"
 	})
 }
 

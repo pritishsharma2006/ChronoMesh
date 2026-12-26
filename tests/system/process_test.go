@@ -192,7 +192,7 @@ func (s *trial) start(i int) {
 	role := map[int]string{1: "chronomesh", 2: "scheduler", 3: "worker"}[i/10]
 	cmd := exec.CommandContext(s.ctx, "/app/"+role)
 	env := []string{
-		"DATABASE_URL=" + s.dsn + fmt.Sprintf("&application_name=cm13-%d", i), "REDIS_URL=redis://cache:6379/0", "REDIS_OPERATION_TIMEOUT=150ms",
+		"DATABASE_URL=" + s.dsn + fmt.Sprintf("&application_name=cmtest-%d", i), "REDIS_URL=redis://cache:6379/0", "REDIS_OPERATION_TIMEOUT=150ms",
 		"WORKER_ALLOWLIST=" + s.server.Listener.Addr().String(), fmt.Sprintf("WORKER_ID=w%d", i),
 		fmt.Sprintf("WORKER_CONCURRENCY=%d", 2+i%4), "POLL_INTERVAL=300ms", "SCHEDULER_POLL_INTERVAL=150ms",
 		"SCHEDULER_BATCH_SIZE=7", "RECOVERY_BATCH_SIZE=3", "LEASE_DURATION=3s", "HEARTBEAT_INTERVAL=600ms",

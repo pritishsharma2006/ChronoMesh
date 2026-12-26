@@ -2,7 +2,7 @@
 
 ## Running the tests
 
-Use Go 1.25.5. The [standard development checks](../README.md#development-checks)
+Use Go 1.26.12. The [standard development checks](../README.md#development-checks)
 include a short eight-pool lifecycle race, a lost completion acknowledgement,
 worker shutdown and transport regressions, and the fuzz seed corpora. Existing
 CI supplies PostgreSQL 17 and Redis 7. Locally follow the
@@ -134,9 +134,10 @@ remain live. Use the same seeds and barriers to reproduce the failure model.
 ## Failure semantics and corrections
 
 The real PostgreSQL acknowledgement test wraps a single test-only plaintext
-connection. It sees the worker's completion COMMIT, reads PostgreSQL's
-CommandComplete for COMMIT, then closes without delivering that response to
-pgx. The worker reports an unconfirmed completion. An independent connection
+connection. After the executor runs, the interceptor reads framed PostgreSQL
+responses and closes the connection on CommandComplete for COMMIT before
+delivering that frame to pgx. Subsequent cleanup reads preserve the evidence.
+The worker reports an unconfirmed completion. An independent connection
 checks the committed row and history. The executor is a counting stub in this
 test. Deferred constraint failures exercise known rollback separately.
 
@@ -157,7 +158,7 @@ contacting external DNS. No destination policy is relaxed.
 
 ## Recorded local run
 
-The complete PowerShell run reported 224.439 seconds before teardown.
+The original run used Go 1.25.5. The complete PowerShell run reported 224.439 seconds before teardown.
 Each seed produced 361 successful jobs, 104 dead letters and 51 cancellations.
 The 516 rows include 511 submissions, three recurring occurrences and two
 replay children. Each trial produced 571 persisted attempts, 571 HTTP

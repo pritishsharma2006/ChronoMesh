@@ -2,7 +2,7 @@ x-process: &process
   image: python:3.13-alpine
   user: "65534"
   volumes:
-    - ${CM_BIN_DIR:-../../tmp/cm12}:/app:ro
+    - ${CM_BIN_DIR:-../../tmp/observability}:/app:ro
   depends_on:
     db: { condition: service_healthy }
     cache: { condition: service_started }

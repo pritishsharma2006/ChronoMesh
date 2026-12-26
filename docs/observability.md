@@ -43,7 +43,7 @@ Use phase timestamps and worker activity to diagnose stalled progress.
 ## Optional monitoring stack
 
 For a complete disposable example on Windows use Docker Desktop in Linux mode,
-Go 1.25.5 and PowerShell 7.4+ from the repository root. Use a fresh process.
+Go 1.26.12 and PowerShell 7.4+ from the repository root. Use a fresh process.
 
 ```powershell
 pwsh -NoProfile -File ./docs/observability-demo.ps1 -Explore
